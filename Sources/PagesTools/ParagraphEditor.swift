@@ -13,12 +13,12 @@ import PagesToolsCore
 
     init(paragraph: EditableParagraph, model: EditorModel, background: NSColor, images: [(picture: NSImage, size: CGSize)]) {
         self.paragraph = paragraph; self.model = model
-        let layout = NSLayoutManager(), container = NSTextContainer(size: CGSize(width: paragraph.frame.width + 2, height: .greatestFiniteMagnitude))
+        let layout = NSLayoutManager(), container = NSTextContainer(size: CGSize(width: paragraph.frame.width, height: .greatestFiniteMagnitude))
         storage.addLayoutManager(layout); layout.addTextContainer(container)
         container.lineFragmentPadding = 0; container.widthTracksTextView = true
         // The first line's extra space goes above it, which the page's own text doesn't have.
         let extra = max(0, paragraph.lineHeight - paragraph.characterHeight)
-        super.init(frame: CGRect(x: paragraph.frame.minX, y: paragraph.frame.minY, width: paragraph.frame.width + 2, height: paragraph.frame.height + extra), textContainer: container)
+        super.init(frame: CGRect(x: paragraph.frame.minX, y: paragraph.frame.minY, width: paragraph.frame.width, height: paragraph.frame.height + extra), textContainer: container)
         delegate = self
         isRichText = true; importsGraphics = false; usesFontPanel = true; allowsUndo = true
         isContinuousSpellCheckingEnabled = true; isGrammarCheckingEnabled = false

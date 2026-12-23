@@ -48,4 +48,31 @@ extension PagesTests {
         try await settle { s.icons.count == 2 }
         await s.close()
     }
+
+    /// A paragraph must not jump when it's clicked: its lines break where Pages broke them.
+    @Test func linesBreakLikePages() async throws {
+        let s = try await session("long.pages"), model = EditorModel(session: s)
+        var checked = 0
+        for number in 1...2 {
+            let page = try #require(s.pdf?.page(at: number))
+            let lines = Set(try #require(page.selection(for: page.bounds(for: .mediaBox))).selectionsByLine().compactMap { $0.string?.trimmingCharacters(in: .whitespaces) })
+            var seen = Set<Int>()
+            for y in stride(from: 700.0, to: 90, by: -20) {
+                // Paragraphs that go on to another page have lines that aren't on this one.
+                guard let p = try await s.paragraph(at: CGPoint(x: 200, y: y), page: number), seen.insert(p.range.lowerBound).inserted,
+                      p.frame.height > p.lineHeight * 1.5, let first = lines.first(where: { p.text.hasPrefix($0) }), !first.isEmpty, lines.contains(where: { p.text.hasSuffix($0) && !$0.isEmpty }) else { continue }
+                let editor = ParagraphEditor(paragraph: p, model: model, background: .white, images: []), layout = try #require(editor.layoutManager)
+                layout.ensureLayout(for: try #require(editor.textContainer))
+                var glyph = 0
+                while glyph < layout.numberOfGlyphs {
+                    var range = NSRange()
+                    layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &range); glyph = NSMaxRange(range)
+                    let line = (editor.string as NSString).substring(with: layout.characterRange(forGlyphRange: range, actualGlyphRange: nil)).trimmingCharacters(in: .whitespaces)
+                    #expect(lines.contains(line)); checked += 1
+                }
+            }
+        }
+        #expect(checked > 30)
+        await s.close()
+    }
 }

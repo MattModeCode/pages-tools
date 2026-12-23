@@ -462,8 +462,8 @@ struct CanvasView: NSViewRepresentable {
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { "Page \(index + 1) of \(canvas.pages.count)" }
     override func accessibilityChildren() -> [Any]? {
-        if let editor = subviews.first(where: { $0 is ParagraphEditor }) { return [editor] + (access ?? []) }
-        if let access { return access }
+        let editor = subviews.filter { $0 is ParagraphEditor }
+        if let access { return editor + access }
         func item(_ role: NSAccessibility.Role, _ label: String, _ frame: CGRect, _ press: @escaping () -> Void) -> AccessItem {
             let element = AccessItem()
             element.setAccessibilityRole(role); element.setAccessibilityLabel(label)
@@ -503,7 +503,7 @@ struct CanvasView: NSViewRepresentable {
             }
         }
         access = out
-        return out
+        return editor + out
     }
 }
 

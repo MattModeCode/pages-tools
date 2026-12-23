@@ -496,7 +496,7 @@ public final class DocumentSession {
 
     /// Turns an existing picture, or an icon that lost its file, into an icon for `file`.
     public func replace(_ image: PlacedImage, with file: EmbeddedFile) async throws {
-        try await change("Replace with File Icon") { [self] in
+        try await change(image.role == .picture ? "Replace with File Icon" : "Replace File") { [self] in
             state.files.append(file)
             try await named([image]) { try await swap($0[0], to: file) }
             // An entry in the contents list carries over to the new file.

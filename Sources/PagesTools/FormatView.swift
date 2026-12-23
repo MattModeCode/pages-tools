@@ -6,7 +6,7 @@ struct FormatView: View {
     let model: EditorModel
     var body: some View {
         ScrollView {
-            Group {
+            VStack(alignment: .leading) {
                 if model.session.phase != .ready { EmptyView() }
                 else if let editor = model.editor { TextFormat(model: model, editor: editor) }
                 else if let file = model.selectedFile, let image = model.selection { IconFormat(model: model, file: file, image: image).id(file.id) }
