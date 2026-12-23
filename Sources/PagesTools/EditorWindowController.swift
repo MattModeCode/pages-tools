@@ -57,7 +57,7 @@ import SwiftUI
     private static let view = NSToolbarItem.Identifier("view"), zoom = NSToolbarItem.Identifier("zoom"), insert = NSToolbarItem.Identifier("insert")
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.view, .sidebarTrackingSeparator, Self.zoom, .flexibleSpace, Self.insert, .flexibleSpace, .init("pages"), .init("export"), .inspectorTrackingSeparator, .flexibleSpace, .toggleInspector]
+        [.sidebarTrackingSeparator, Self.view, Self.zoom, .flexibleSpace, Self.insert, .flexibleSpace, .init("pages"), .init("export"), .inspectorTrackingSeparator, .flexibleSpace, .toggleInspector]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) + tools.prefix(4).map { .init($0.id) } + [.toggleSidebar, .space] }
 
