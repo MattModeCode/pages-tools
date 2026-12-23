@@ -1,89 +1,123 @@
 import Foundation
 
-/// Just enough of the Pages file format to turn off text wrap on chosen images and to give
-/// paragraphs another paragraph's style. Pages doesn't let scripts do either. Members are Snappy-compressed streams of protobuf messages.
+/// Just enough of the Pages file format to do three things Pages doesn't let scripts do: turn off
+/// text wrap on chosen images, give paragraphs another paragraph's style, and reorder the pages of
+/// a page-layout document. Members are Snappy-compressed streams of protobuf messages.
 enum IWA {
-    static let imageType = 3005
-    static let storageType = 2001
-    static let noWrap: UInt8 = 5
+    private static let imageType = 3005, storageType = 2001, floatingType = 10010
+    private static let noWrap: UInt8 = 5
+
+    /// Runs `edit` on every message and stores what it returns. nil leaves a message as it is.
+    private static func rewrite(_ archive: inout ZipArchive, _ edit: (_ type: Int, _ bytes: [UInt8], _ body: Range<Int>) -> [UInt8]?) throws {
+        for name in archive.names where name.hasSuffix(".iwa") {
+            let stream = try decompress(archive[name]!, name: name)
+            var out: [UInt8] = [], changed = false, at = 0
+            while at < stream.count {
+                guard let (length, start) = varint(stream, at), start + length <= stream.count else { throw ZipArchive.Failure.damaged(name) }
+                var header: [UInt8] = [], bodies: [UInt8] = [], copied = start, body = start + length
+                for info in fields(stream, start..<start + length) where info.number == 2 {
+                    let message = fields(stream, info.range)
+                    guard let type = message.first(where: { $0.number == 1 })?.value, let size = message.first(where: { $0.number == 3 }), body + size.value <= stream.count else { throw ZipArchive.Failure.damaged(name) }
+                    let range = body..<body + size.value
+                    body = range.upperBound
+                    guard let new = edit(type, stream, range) else { bodies += stream[range]; continue }
+                    changed = true
+                    bodies += new
+                    let newInfo = stream[info.range.lowerBound..<size.range.lowerBound] + encoded(new.count) + stream[size.range.upperBound..<info.range.upperBound]
+                    header += stream[copied..<info.range.lowerBound - encoded(info.range.count).count] + encoded(newInfo.count) + newInfo
+                    copied = info.range.upperBound
+                }
+                header += stream[copied..<start + length]
+                out += encoded(header.count) + header + bodies
+                at = body
+            }
+            if changed { archive[name] = compress(out) }
+        }
+    }
+
+    /// `body` with the first field `number` replaced.
+    private static func replacing(_ number: Int, in bytes: [UInt8], _ body: Range<Int>, with new: [UInt8]) -> [UInt8] {
+        guard let field = fields(bytes, body).first(where: { $0.number == number }) else { return Array(bytes[body]) }
+        return bytes[body.lowerBound..<field.range.lowerBound - encoded(field.range.count).count] + encoded(new.count) + new + bytes[field.range.upperBound..<body.upperBound]
+    }
 
     /// Turns off text wrap for every image whose description contains one of `tokens`. Returns the tokens found.
     static func removeTextWrap(in archive: inout ZipArchive, tokens: Set<String>) throws -> Set<String> {
         var found = Set<String>()
-        for name in archive.names where name.hasSuffix(".iwa") {
-            var stream = try decompress(archive[name]!, name: name)
-            var changed = false
-            var at = 0
-            while at < stream.count {
-                guard let (length, infoStart) = varint(stream, at), infoStart + length <= stream.count else { throw ZipArchive.Failure.damaged(name) }
-                var body = infoStart + length
-                for info in fields(stream, infoStart..<body) where info.number == 2 {
-                    let message = fields(stream, info.range)
-                    guard let type = message.first(where: { $0.number == 1 })?.value, let size = message.first(where: { $0.number == 3 })?.value,
-                          body + size <= stream.count else { throw ZipArchive.Failure.damaged(name) }
-                    if type == imageType, let drawable = fields(stream, body..<body + size).first(where: { $0.number == 1 }) {
-                        let parts = fields(stream, drawable.range)
-                        if let text = parts.first(where: { $0.number == 8 }).map({ String(decoding: stream[$0.range], as: UTF8.self) }),
-                           let token = tokens.first(where: text.contains),
-                           let wrap = parts.first(where: { $0.number == 3 }),
-                           let kind = fields(stream, wrap.range).first(where: { $0.number == 1 }), kind.range.count == 1 {
-                            stream[kind.range.lowerBound] = noWrap
-                            found.insert(token)
-                            changed = true
-                        }
-                    }
-                    body += size
-                }
-                at = body
-            }
-            if changed { archive[name] = compress(stream) }
+        try rewrite(&archive) { type, bytes, body in
+            guard type == imageType, let drawable = fields(bytes, body).first(where: { $0.number == 1 }) else { return nil }
+            let parts = fields(bytes, drawable.range)
+            guard let text = parts.first(where: { $0.number == 8 }).map({ String(decoding: bytes[$0.range], as: UTF8.self) }), let token = tokens.first(where: text.contains),
+                  let wrap = parts.first(where: { $0.number == 3 }), let kind = fields(bytes, wrap.range).first(where: { $0.number == 1 }), kind.range.count == 1 else { return nil }
+            found.insert(token)
+            var new = Array(bytes[body])
+            new[kind.range.lowerBound - body.lowerBound] = noWrap
+            return new
         }
         return found
     }
 
+    /// A table in a text storage. Each entry is a position and, where something changes, a reference to what applies from there.
+    private typealias Entry = (at: Int, value: ArraySlice<UInt8>?)
+    private static func table(_ bytes: [UInt8], _ range: Range<Int>) -> [Entry] {
+        fields(bytes, range).map { entry in
+            let parts = fields(bytes, entry.range)
+            return (parts.first { $0.number == 1 }?.value ?? 0, parts.first { $0.number == 2 }.map { bytes[$0.range] })
+        }
+    }
+    private static func encoded(_ table: [Entry]) -> [UInt8] {
+        table.flatMap { entry -> [UInt8] in
+            let value = [8] + encoded(entry.at) + (entry.value.map { [18] + encoded($0.count) + $0 } ?? [])
+            return [10] + encoded(value.count) + value
+        }
+    }
+    private static func bodyText(_ bytes: [UInt8], _ body: Range<Int>) -> String? {
+        let parts = fields(bytes, body)
+        guard parts.first(where: { $0.number == 1 })?.value == 0 else { return nil }
+        return parts.filter { $0.number == 3 }.map { String(decoding: bytes[$0.range], as: UTF8.self) }.joined()
+    }
+
     /// Gives the paragraphs in `range` of the body text the style of the one that starts at `model`.
     /// Offsets are in UTF-16 units, and `range` must start and end at the start of a paragraph.
-    static func setParagraphStyle(in archive: inout ZipArchive, range: Range<Int>, like model: Int, body text: String) throws -> Bool {
-        for name in archive.names where name.hasSuffix(".iwa") {
-            let stream = try decompress(archive[name]!, name: name)
-            var at = 0
-            while at < stream.count {
-                guard let (length, infoStart) = varint(stream, at), infoStart + length <= stream.count else { throw ZipArchive.Failure.damaged(name) }
-                var body = infoStart + length
-                for info in fields(stream, infoStart..<infoStart + length) where info.number == 2 {
-                    let message = fields(stream, info.range)
-                    guard let type = message.first(where: { $0.number == 1 })?.value, let size = message.first(where: { $0.number == 3 }) else { throw ZipArchive.Failure.damaged(name) }
-                    let parts = type == storageType ? fields(stream, body..<body + size.value) : []
-                    if let table = parts.first(where: { $0.number == 5 }), parts.first(where: { $0.number == 1 })?.value == 0,
-                       parts.filter({ $0.number == 3 }).map({ String(decoding: stream[$0.range], as: UTF8.self) }).joined().utf16.count == text.utf16.count {
-                        // Each entry is a position and, where the style changes, a reference to the new one.
-                        var entries = fields(stream, table.range).map { entry -> (at: Int, style: ArraySlice<UInt8>?) in
-                            let parts = fields(stream, entry.range)
-                            return (parts.first { $0.number == 1 }?.value ?? 0, parts.first { $0.number == 2 }.map { stream[$0.range] })
-                        }
-                        func style(at position: Int) -> ArraySlice<UInt8>? { entries.last { $0.at <= position && $0.style != nil }?.style }
-                        guard let wanted = style(at: model), let after = style(at: range.upperBound) else { return false }
-                        let inside = entries.filter { range.contains($0.at) && $0.at != range.lowerBound }.map { (at: $0.at, style: ArraySlice<UInt8>?.none) }
-                        let end = range.upperBound < text.utf16.count ? [(at: range.upperBound, style: Optional(after))] : []
-                        entries = entries.filter { $0.at < range.lowerBound } + [(range.lowerBound, wanted)] + inside + end + entries.filter { $0.at > range.upperBound }
-                        let new = entries.flatMap { entry -> [UInt8] in
-                            let value = [8] + encoded(entry.at) + (entry.style.map { [18] + encoded($0.count) + $0 } ?? [])
-                            return [10] + encoded(value.count) + value
-                        }
-                        let tableStart = table.range.lowerBound - encoded(table.range.count).count
-                        let newBody = Array(stream[body..<tableStart]) + encoded(new.count) + new + stream[table.range.upperBound..<body + size.value]
-                        let newInfo = Array(stream[info.range.lowerBound..<size.range.lowerBound]) + encoded(newBody.count) + stream[size.range.upperBound..<info.range.upperBound]
-                        let infoHead = info.range.lowerBound - encoded(info.range.count).count
-                        let header = Array(stream[infoStart..<infoHead]) + encoded(newInfo.count) + newInfo + stream[info.range.upperBound..<infoStart + length]
-                        archive[name] = compress(Array(stream[..<at]) + encoded(header.count) + header + stream[(infoStart + length)..<body] + newBody + stream[(body + size.value)...])
-                        return true
-                    }
-                    body += size.value
-                }
-                at = body
-            }
+    static func setParagraphStyle(in archive: inout ZipArchive, range: Range<Int>, like model: Int, length: Int) throws {
+        try rewrite(&archive) { type, bytes, body in
+            guard type == storageType, bodyText(bytes, body)?.utf16.count == length, let styles = fields(bytes, body).first(where: { $0.number == 5 }) else { return nil }
+            let old = table(bytes, styles.range)
+            func style(at position: Int) -> ArraySlice<UInt8>? { old.last { $0.at <= position && $0.value != nil }?.value }
+            guard let wanted = style(at: model), let after = style(at: range.upperBound) else { return nil }
+            let inside: [Entry] = old.filter { range.contains($0.at) && $0.at != range.lowerBound }.map { ($0.at, nil) }
+            let end: [Entry] = range.upperBound < length ? [(range.upperBound, after)] : []
+            let new: [Entry] = old.filter { $0.at < range.lowerBound } + [(range.lowerBound, wanted)] + inside + end + old.filter { $0.at > range.upperBound }
+            return replacing(5, in: bytes, body, with: encoded(new))
         }
-        return false
+    }
+
+    /// Rearranges the pages of a page-layout document. `order` lists the old page numbers, from 0, in
+    /// their new order, and leaves out pages to remove. Returns false if the document isn't laid out as expected.
+    static func arrangePages(in archive: inout ZipArchive, order: [Int]) throws -> Bool {
+        var done = false
+        try rewrite(&archive) { type, bytes, body in
+            if type == storageType, let text = bodyText(bytes, body), !text.isEmpty, text.allSatisfy({ $0 == "\u{04}" }),
+               let sections = fields(bytes, body).first(where: { $0.number == 17 }), let styles = fields(bytes, body).first(where: { $0.number == 5 }) {
+                let old = table(bytes, sections.range)
+                guard old.count == text.count + 1, order.allSatisfy(old.indices.contains), old.allSatisfy({ $0.value != nil }) else { return nil }
+                done = true
+                var new = replacing(17, in: bytes, body, with: encoded(order.enumerated().map { ($0, old[$1].value) }))
+                new = replacing(5, in: new, 0..<new.count, with: encoded(table(bytes, styles.range).filter { $0.at < order.count }))
+                return replacing(3, in: new, 0..<new.count, with: Array(repeating: 4, count: order.count - 1))
+            }
+            if type == floatingType {
+                // What is on each page is listed under the page's number.
+                return fields(bytes, body).flatMap { group -> [UInt8] in
+                    guard group.number == 1, let number = fields(bytes, group.range).first(where: { $0.number == 1 }) else { return [] }
+                    guard let place = order.firstIndex(of: number.value) else { return [] }
+                    let value = bytes[group.range.lowerBound..<number.range.lowerBound] + encoded(place) + bytes[number.range.upperBound..<group.range.upperBound]
+                    return [10] + encoded(value.count) + value
+                }
+            }
+            return nil
+        }
+        return done
     }
 
     private static func encoded(_ value: Int) -> [UInt8] {

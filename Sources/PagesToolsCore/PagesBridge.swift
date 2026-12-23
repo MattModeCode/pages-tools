@@ -328,5 +328,5 @@ final class PagesBridge {
 
     func deleteImage(page: Int, index: Int) async throws { try await Self.run("delete \(Self.image(page, index))", [id]) }
 
-    func addPage(after page: Int) async throws { try await Self.run("make new page at after page \(page + 1) of document id (item 1 of argv)", [id]) }
+    func addPage() async throws { try await Self.run("tell document id (item 1 of argv) to make new page", [id]) }
 }

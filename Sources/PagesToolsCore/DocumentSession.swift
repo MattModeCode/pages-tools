@@ -685,7 +685,10 @@ public final class DocumentSession {
                 }
                 try await bridge.apply(TextEdit.ops(text: body, range: range, old: [], new: Array(text.unicodeScalars), styles: []), to: .body)
             } else {
-                for i in 0..<new.count { try await bridge.addPage(after: after + i) }
+                // Scripts can only add pages at the end.
+                let count = snapshot.pageCounts.count
+                for _ in new { try await bridge.addPage() }
+                try await arrangePages(Array(0..<after + 1) + Array(count..<count + new.count) + Array(after + 1..<count))
             }
             try await bridge.save()
             snapshot = try await bridge.snapshot()
@@ -721,6 +724,13 @@ public final class DocumentSession {
         }
         for image in try await bridge.snapshot().images where tokens.contains(where: image.text.contains) {
             try await bridge.setFrame(page: image.page, index: image.index, CGRect(origin: .zero, size: size))
+        }
+    }
+
+    private func arrangePages(_ order: [Int]) async throws {
+        guard !order.isEmpty else { throw PagesError.script("A document needs at least one page.") }
+        try await patchFile { archive in
+            guard try IWA.arrangePages(in: &archive, order: order) else { throw PagesError.script("Pages Tools can’t change the pages of this page-layout document.") }
         }
     }
 
@@ -775,7 +785,10 @@ public final class DocumentSession {
         try await change(ids.count == 1 ? "Delete Page" : "Delete Pages") { [self] in
             for image in images.reversed() { if case .importedPage(let id) = image.role, ids.contains(id) { try await bridge.deleteImage(page: image.page, index: image.index) } }
             state.pages.removeAll { ids.contains($0.id) }
-            guard snapshot.hasBody else { return }
+            guard snapshot.hasBody else {
+                let gone = Set(images.compactMap { if case .importedPage(let id) = $0.role, ids.contains(id) { $0.page } else { nil } })
+                return try await arrangePages(snapshot.pageCounts.indices.filter { !gone.contains($0) })
+            }
             var ops: [TextOp] = []
             for id in ids {
                 let code = Array(ContentsText.code(.page(id)).unicodeScalars)
@@ -856,7 +869,7 @@ public final class DocumentSession {
                 try await patchFile { archive in
                     let text = try await bridge.snapshot().body, scalars = Array(text.unicodeScalars)
                     func units(_ i: Int) -> Int { scalars.prefix(i).reduce(0) { $0 + $1.utf16.count } }
-                    _ = try? IWA.setParagraphStyle(in: &archive, range: units(start)..<units(end), like: units(model), body: text)
+                    try IWA.setParagraphStyle(in: &archive, range: units(start)..<units(end), like: units(model), length: text.utf16.count)
                 }
             }
             let bold = NSFont(name: base.font, size: base.size).map { NSFontManager.shared.convert($0, toHaveTrait: .boldFontMask).fontName } ?? base.font

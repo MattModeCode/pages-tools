@@ -166,7 +166,7 @@ struct PagesTests {
 
         if after == 1 {
             // Text added before them pushes the pages along, and they follow.
-            let page = try #require(s.pdf?.page(at: 0)), box = try #require(PageMap.characters(on: page).bounds[(page.string! as NSString).range(of: "Section 1").location])
+            let page = try #require(s.pdf?.page(at: 0)), box = try #require(PageMap.characters(on: page).bounds[(page.string! as NSString).range(of: "Long document").location])
             let p = try #require(try await s.paragraph(at: CGPoint(x: box.midX, y: box.midY), page: 0))
             let more = p.text + String(repeating: "\nExtra line", count: 60)
             try await s.commit(p, text: more, styles: Array(repeating: p.styles[0], count: more.unicodeScalars.count))
@@ -216,6 +216,33 @@ struct PagesTests {
         try await PagesBridge.run("close (every document whose name starts with \"Test long.pages\") saving no")
         try await s.embed([(try await s.add(pdf("Late.pdf")), 0, CGPoint(x: 300, y: 300))])
         #expect(s.icons.count == 1)
+        await s.close()
+    }
+
+    @Test func largeLockedDocument() async throws {
+        let s = try DocumentSession(data: fixture("big.pages"), title: "Big", isProject: false)
+        await s.start(); #expect(s.phase == .locked(hint: "h", wrong: false))
+        await s.unlock("long pass"); #expect(s.phase == .ready && s.images.count == 1 && text(s, 0).contains("Large locked file."))
+        await s.close()
+    }
+
+    @Test func pageLayoutDocument() async throws {
+        let s = try await session("layout.pages")
+        let p = try #require(try await s.paragraph(at: CGPoint(x: 120, y: 792 - 110), page: 0))
+        #expect(p.text == "First box line one")
+        try await s.commit(p, text: "Changed box line", styles: Array(repeating: p.styles[0], count: 16))
+        #expect(text(s, 0).contains("Changed box line") && text(s, 0).contains("Second line of the box"))
+        #expect(try await s.paragraph(at: CGPoint(x: 500, y: 60), page: 0) == nil)
+        try await s.replace(s.find("shape"), with: "Form"); #expect(text(s, 0).contains("Form text"))
+        try await s.embed([(try await s.add(pdf("In layout.pdf")), 0, CGPoint(x: 400, y: 200))])
+        let (id, _) = try s.addSource(pdf("Slides.pdf", pages: 2))
+        try await s.importPages([(0, PagePlacement()), (1, PagePlacement())], source: id, name: "Slides.pdf", after: 0)
+        #expect(s.pageCount == 3 && text(s, 1).contains("Slides.pdf page 1") && text(s, 2).contains("Slides.pdf page 2"))
+        try await s.importPages([(1, PagePlacement())], source: id, name: "Slides.pdf", after: -1)
+        #expect(s.pageCount == 4 && text(s, 0).contains("Slides.pdf page 2") && text(s, 1).contains("Changed box line"))
+        await #expect(throws: PagesError.self) { try await s.setContents(ContentsList(fileIDs: s.usedFiles.map(\.id)), at: .startOfPage(0)) }
+        try await s.removeImportedPages(Set(s.state.pages.map(\.id)))
+        #expect(s.pageCount == 1 && s.state.pages.isEmpty)
         await s.close()
     }
 }
