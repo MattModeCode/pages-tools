@@ -323,6 +323,9 @@ func samplePDF(pages: Int, size: CGSize = CGSize(width: 612, height: 792), text:
         for pages in [true, false] {
             let out = try #require(PDFDocument(data: export(pages: pages, password: "pw")))
             #expect(out.isLocked && !out.unlock(withPassword: "no") && out.unlock(withPassword: "pw"))
+            let kinds = out.page(at: 0)!.annotations.compactMap(\.type)
+            #expect(kinds.filter { $0 == "FileAttachment" }.count == (pages ? 1 : 4) && kinds.filter { $0 == "Link" }.count == (pages ? 3 : 0))
+            if let path = ProcessInfo.processInfo.environment["KEEP_LOCKED"] { try export(pages: pages, password: "pw").write(to: URL(filePath: path).appending(path: "locked-\(pages).pdf")) }
         }
     }
     @Test func wordFileHoldsObjects() throws {
@@ -333,6 +336,18 @@ func samplePDF(pages: Int, size: CGSize = CGSize(width: 612, height: 792), text:
         #expect(xml.contains("ProgID=\"Package\"") && xml.contains("w:name=\"PagesTools_abc123\"") && !xml.contains("<w:drawing"))
         #expect(try #require(zip["word/embeddings/oleObject1.bin"]).starts(with: [0xd0, 0xcf, 0x11, 0xe0]))
         #expect(String(decoding: zip["[Content_Types].xml"]!, as: UTF8.self).contains("\"bin\""))
+    }
+    /// Word doesn't know the face names Pages uses for some fonts, and would show them as plain text.
+    @Test func boldSurvivesInWord() throws {
+        func run(_ font: String, _ more: String = "") -> String { "<w:r><w:rPr><w:rFonts w:ascii=\"\(font)\" w:hAnsi=\"\(font)\"/>\(more)<w:rtl w:val=\"0\"/></w:rPr><w:t>x</w:t></w:r>" }
+        var zip = try ZipArchive(Self.retagged())
+        let runs = run("Georgia Bold") + run("Georgia Bold Italic") + run("Georgia") + run("Helvetica Neue Light") + run("Verdana", "<w:b w:val=\"1\"/>")
+        zip["word/document.xml"] = Data(String(decoding: zip["word/document.xml"]!, as: UTF8.self).replacingOccurrences(of: "<w:body>", with: "<w:body><w:p>\(runs)</w:p>").utf8)
+        let xml = String(decoding: try ZipArchive(WordExport(files: [], original: { _ in folder }, password: nil).data(from: zip.data()))["word/document.xml"]!, as: UTF8.self)
+        func expected(_ font: String, _ b: Int, _ i: Int) -> String { run(font, "<w:b w:val=\"\(b)\"/><w:bCs w:val=\"\(b)\"/><w:i w:val=\"\(i)\"/><w:iCs w:val=\"\(i)\"/>") }
+        let want = expected("Georgia", 1, 0) + expected("Georgia", 1, 1) + expected("Georgia", 0, 0) + run("Helvetica Neue Light") + run("Verdana", "<w:b w:val=\"1\"/>")
+        func plain(_ s: String) -> String { s.replacingOccurrences(of: "></w:rFonts>", with: "/>").replacingOccurrences(of: "></w:[a-zA-Z]+>", with: "/>", options: .regularExpression) }
+        #expect(plain(xml).contains(plain(want)))
     }
     /// The fixture was made with an early form of the tag.
     static func retagged() throws -> Data {

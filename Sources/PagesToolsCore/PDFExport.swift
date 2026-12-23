@@ -63,13 +63,25 @@ struct PDFExport {
         document.documentAttributes = attributes
 
         guard var data = document.dataRepresentation() else { throw Failure.internalError }
+        Self.tidy(&data)
         for file in used { Self.blank("[PT-\(file.id)]", in: &data) }
         if !attached.isEmpty { data = try attach(attached, mark: mark, to: data) }
         guard let password, !password.isEmpty else { return data }
-        guard let locked = PDFDocument(data: data)?.dataRepresentation(options: [PDFDocumentWriteOption.userPasswordOption: password, PDFDocumentWriteOption.ownerPasswordOption: password]) else {
+        guard var locked = PDFDocument(data: data)?.dataRepresentation(options: [PDFDocumentWriteOption.userPasswordOption: password, PDFDocumentWriteOption.ownerPasswordOption: password]) else {
             throw Failure.internalError
         }
+        Self.tidy(&locked)
         return locked
+    }
+
+    /// PDFKit lists objects it left out as if they were at the start of the file. This marks them as unused.
+    static func tidy(_ data: inout Data) {
+        guard let end = data.range(of: Data("startxref".utf8), options: .backwards)?.lowerBound else { return }
+        var from = data.range(of: Data("\nxref".utf8), options: .backwards)?.upperBound ?? end
+        while let hit = data.range(of: Data("\n0000000000 00000 n".utf8), in: from..<end) {
+            data.replaceSubrange(hit, with: Data("\n0000000000 65535 f".utf8))
+            from = hit.upperBound
+        }
     }
 
     static func top(of page: PDFPage) -> PDFDestination {
@@ -223,7 +235,7 @@ struct PDFExport {
             guard let body = try? Data(contentsOf: original(file), options: .mappedIfSafe) else { throw Failure.unreadable(file.name) }
             let mime = (UTType(filenameExtension: (file.name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream").replacingOccurrences(of: "/", with: "#2F").replacingOccurrences(of: "+", with: "#2B")
             add(next, Data("<< /Type /EmbeddedFile /Subtype /\(mime) /Length \(body.count) /Params << /Size \(body.count) >> >>\nstream\n".utf8), body, Data("\nendstream".utf8))
-            let ascii = String(file.name.unicodeScalars.map { $0.isASCII && $0.value > 31 && !"()\\/".unicodeScalars.contains($0) ? Character($0) : "_" })
+            let ascii = String(file.name.plainASCII.map { "()\\/".contains($0) ? "_" : $0 })
             add(next + 1, Data("<< /Type /Filespec /F (\(ascii)) /UF \(Self.hex(file.name)) /Desc \(Self.hex(file.label)) /EF << /F \(next) 0 R /UF \(next) 0 R >> >>".utf8))
             specs[file.id] = next + 1
             next += 2

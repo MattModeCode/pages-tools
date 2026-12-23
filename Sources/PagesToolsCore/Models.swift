@@ -156,3 +156,10 @@ public enum PageRenderer {
         context.restoreGState()
     }
 }
+
+extension String {
+    /// For formats that also need a name in plain letters: accents are dropped, and the rest become underscores.
+    var plainASCII: String {
+        String(folding(options: .diacriticInsensitive, locale: nil).unicodeScalars.map { $0.isASCII && $0.value > 31 && $0.value < 127 ? Character($0) : "_" })
+    }
+}

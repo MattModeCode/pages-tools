@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Turns the Word file that Pages makes into one whose icons are embedded objects.
 struct WordExport {
@@ -79,10 +79,49 @@ struct WordExport {
             kind.setAttributesWith(["Extension": "bin", "ContentType": "application/vnd.openxmlformats-officedocument.oleObject"])
             content.rootElement()?.insertChild(kind, at: 0)
         }
-        archive[path] = document.xmlData; archive[relations] = rels.xmlData; archive[types] = content.xmlData
+        var texts = [path: document]
+        for name in archive.names where name != path && name.hasPrefix("word/") && name.hasSuffix(".xml") && archive[name]!.range(of: Data("<w:rFonts".utf8)) != nil {
+            texts[name] = try XMLDocument(data: archive[name]!, options: [.nodePreserveAll])
+        }
+        try Self.nameFamilies(in: Array(texts.values))
+        for (name, text) in texts { archive[name] = text.xmlData }
+        archive[relations] = rels.xmlData; archive[types] = content.xmlData
         let out = try archive.data(compress: true)
         guard let password, !password.isEmpty else { return out }
         return OfficeLock.protect(out, password: password)
+    }
+
+    /// Pages names some bold and italic fonts by their face, such as "Cambria Bold". Word only knows
+    /// "Cambria" with bold turned on, and shows plain text for the other.
+    private static func nameFamilies(in documents: [XMLDocument]) throws {
+        let fonts = try documents.flatMap { try $0.nodes(forXPath: "//*[local-name()='rPr']/*[local-name()='rFonts']") }.compactMap { $0 as? XMLElement }
+        func name(_ font: XMLElement) -> String { font.attributes?.first { $0.localName == "ascii" }?.stringValue ?? "" }
+        var faces: [String: (family: String, traits: NSFontTraitMask)] = [:]
+        for name in Set(fonts.map(name)) { faces[name] = face(name) }
+        let families = Set(faces.values.map(\.family))
+        for font in fonts {
+            let name = name(font)
+            // Plain text in one of these families may sit in a style that has just been turned bold.
+            guard let face = faces[name] ?? (families.contains(name) ? (name, []) : nil), let parent = font.parent as? XMLElement else { continue }
+            for attribute in font.attributes ?? [] where attribute.stringValue == name { attribute.stringValue = face.family }
+            var at = font.index + 1
+            for (tag, trait) in [("b", NSFontTraitMask.boldFontMask), ("i", .italicFontMask)] {
+                let isOn = face.traits.contains(trait)
+                if let old = parent.children?.last(where: { $0.localName == tag || $0.localName == tag + "Cs" }) {
+                    if !isOn { at = old.index + 1; continue }
+                    for child in parent.children ?? [] where child.localName == tag || child.localName == tag + "Cs" { child.detach() }
+                }
+                for tag in [tag, tag + "Cs"] { parent.insertChild(try element("<w:\(tag) w:val=\"\(isOn ? 1 : 0)\"/>"), at: at); at += 1 }
+            }
+        }
+    }
+    /// The family of a font that is its family's ordinary bold, italic or bold italic.
+    private static func face(_ name: String) -> (family: String, traits: NSFontTraitMask)? {
+        let manager = NSFontManager.shared
+        guard let font = NSFont(name: name, size: 12), let family = font.familyName, family != name else { return nil }
+        let traits = manager.traits(of: font).intersection([.boldFontMask, .italicFontMask])
+        guard !traits.isEmpty, manager.font(withFamily: family, traits: traits, weight: 5, size: 12)?.fontName == font.fontName else { return nil }
+        return (family, traits)
     }
 
     private static func relative(_ from: String) -> String { ["page": "page", "margin": "margin", "paragraph": "text", "column": "text", "line": "line", "character": "char"][from] ?? "page" }
@@ -97,7 +136,7 @@ struct WordExport {
 
     /// A Windows "Package" object: double-clicking it opens the file in whatever app handles its type.
     static func package(name: String, _ bytes: Data) -> Data {
-        let ascii = String(name.unicodeScalars.map { $0.isASCII ? Character($0) : "_" })
+        let name = name.precomposedStringWithCanonicalMapping, ascii = name.plainASCII
         func ansi(_ s: String) -> Data { Data(s.utf8) + Data([0]) }
         func wide(_ s: String) -> Data { var d = Data(); d.put32(s.utf16.count); d.append(s.data(using: .utf16LittleEndian)!); return d }
         var body = Data()
