@@ -248,15 +248,24 @@ final class PagesBridge {
         }
     }
 
-    /// Font, size and colour of each character in `range`.
-    func styles(_ target: TextTarget, _ range: Range<Int>) async throws -> [TextStyle] {
+    /// Font, size and colour of each character in `range`. `text` is everything in `target`.
+    func styles(_ target: TextTarget, _ range: Range<Int>, of text: [Unicode.Scalar]) async throws -> [TextStyle] {
         guard !range.isEmpty else { return [] }
+        // Pages finds a paragraph by number at once, but counts characters from the start of the text.
+        if TextEdit.paragraph(in: text, at: range.lowerBound) == range {
+            let number = text[..<range.lowerBound].reduce(1) { $0 + ($1 == "\n" || $1 == "\u{0c}" ? 1 : 0) }
+            let paragraph = "paragraph \(number) of \(Self.reference(target))"
+            if let styles = try? await styles("every character of \(paragraph)", check: paragraph, is: TextEdit.string(Array(text[range]))), styles.count == range.count { return styles }
+        }
+        return try await styles("characters \(range.lowerBound + 1) thru \(range.upperBound) of \(Self.reference(target))")
+    }
+
+    private func styles(_ characters: String, check: String = "", is expected: String = "") async throws -> [TextStyle] {
         let text = try await Self.run("""
-            set a to \(range.lowerBound + 1)
-            set b to \(range.upperBound)
-            set f to font of characters a thru b of \(Self.reference(target))
-            set s to size of characters a thru b of \(Self.reference(target))
-            set c to color of characters a thru b of \(Self.reference(target))
+            \(check.isEmpty ? "" : "if my clean(\(check)) is not (item 2 of argv) then return \"\"")
+            set f to font of \(characters)
+            set s to size of \(characters)
+            set c to color of \(characters)
             if class of f is not list then
                 set f to {f}
                 set s to {s}
@@ -270,7 +279,7 @@ final class PagesBridge {
             end repeat
             set AppleScript's text item delimiters to my mark(30)
             return r as text
-            """, [id])
+            """, [id, expected])
         return text.components(separatedBy: Self.recordMark).compactMap { record in
             let f = record.components(separatedBy: Self.fieldMark)
             guard f.count == 5 else { return nil }

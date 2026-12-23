@@ -1,0 +1,221 @@
+import AppKit
+import PDFKit
+import Testing
+@testable import PagesToolsCore
+
+/// These drive the real Pages app, so they only run when asked: PAGES=1 swift test
+@MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PAGES"] != nil))
+struct PagesTests {
+    let folder: URL, undo = UndoManager()
+    init() throws { folder = try temporaryFolder(); undo.groupsByEvent = false }
+
+    func session(_ name: String, password: String? = nil) async throws -> DocumentSession {
+        let session = try DocumentSession(data: fixture(name), title: "Test " + name, isProject: false)
+        await session.start()
+        if let password { await session.unlock(password) }
+        #expect(session.phase == .ready)
+        return session
+    }
+    func pdf(_ name: String, pages: Int = 2) throws -> URL {
+        let url = folder.appending(path: name)
+        try samplePDF(pages: pages, text: name).write(to: url)
+        return url
+    }
+    func text(_ s: DocumentSession, _ page: Int) -> String { s.pdf?.page(at: page)?.string ?? "" }
+    func keep(_ data: Data, _ name: String) throws { if let path = ProcessInfo.processInfo.environment["KEEP"] { try data.write(to: URL(filePath: path).appending(path: name)) } }
+    func undoable(_ s: DocumentSession, _ work: () async throws -> Void) async throws {
+        s.undoManager = undo
+        undo.beginUndoGrouping()
+        try await work()
+        undo.endUndoGrouping()
+        s.undoManager = nil
+    }
+
+    @Test func lockedDocument() async throws {
+        let s = try DocumentSession(data: fixture("locked.pages"), title: "Locked", isProject: false)
+        await s.start()
+        #expect(s.phase == .locked(hint: "the usual", wrong: false))
+        await s.unlock("nope"); #expect(s.phase == .locked(hint: "the usual", wrong: true))
+        await s.unlock("pässword1"); #expect(s.phase == .ready && s.hasPassword)
+        #expect(text(s, 0).contains("Secret page text."))
+        let saved = try s.projectData()
+        #expect(ProjectFile.isLocked(saved))
+        await s.close()
+        #expect(!FileManager.default.fileExists(atPath: s.folder.path))
+        let again = try DocumentSession(data: saved, title: "Locked", isProject: true)
+        await again.start(); #expect(again.phase == .locked(hint: "the usual", wrong: false))
+        await again.unlock("pässword1"); #expect(again.phase == .ready && text(again, 0).contains("Secret page text."))
+        await again.close()
+    }
+
+    @Test func iconsLifeCycle() async throws {
+        let s = try await session("long.pages")
+        let a = try await s.add(pdf("Résumé 1.pdf")), b = try await s.add(pdf("Budget.pdf"))
+        let pages = s.pageCount
+        try await undoable(s) { try await s.embed([(a, 0, CGPoint(x: 500, y: 700)), (b, 2, CGPoint(x: 300, y: 60))]) }
+        #expect(s.icons.map(\.role) == [.file(a.id), .file(b.id)])
+        let icon = try #require(s.icons.first)
+        #expect(abs(icon.frame.midX - 500) < 1.5 && abs(icon.frame.midY - 700) < 1.5 && abs(icon.frame.width - 72) < 1)
+        try await s.move(icon, to: CGRect(x: 60, y: 30, width: 96, height: 118))
+        let moved = try #require(s.icons.first { $0.role == .file(a.id) })
+        #expect(abs(moved.frame.minX - 60) < 1.5 && abs(moved.frame.minY - 30) < 1.5 && abs(moved.frame.width - 96) < 1)
+        var renamed = a; renamed.label = "CV"
+        try await s.update(renamed, name: "Rename")
+        #expect(s.icons.contains { $0.role == .file(a.id) && $0.name == "CV" && abs($0.frame.width - 96) < 1 })
+
+        let project = try s.projectData()
+        try await s.remove(try #require(s.icons.first { $0.role == .file(b.id) }))
+        #expect(s.icons.count == 1 && s.usedFiles.map(\.id) == [a.id])
+        s.undoManager = undo; undo.undo(); await s.settleChanges(); s.undoManager = nil
+        #expect(s.icons.isEmpty && s.pageCount == pages)
+        s.undoManager = undo; undo.redo(); await s.settleChanges(); s.undoManager = nil
+        #expect(s.icons.count == 1)
+        await s.close()
+
+        let again = try DocumentSession(data: project, title: "Again", isProject: true)
+        await again.start()
+        #expect(again.phase == .ready && again.icons.count == 2 && again.file(a.id)?.label == "CV")
+        for (format, name) in [(DocumentSession.ExportFormat.pdf, "icons.pdf"), (.pdfAttachments, "icons-attached.pdf"), (.word, "icons.docx")] { try keep(try await again.export(format, password: nil), name) }
+        try keep(try await again.export(.word, password: "pw"), "icons-locked.docx")
+        let out = try #require(PDFDocument(data: try await again.export(.pdf, password: nil)))
+        #expect(out.pageCount == again.pageCount + 4)
+        #expect(out.page(at: 2)!.annotations.contains { $0.type == "Link" && $0.destination?.page.map(out.index) == again.pageCount + 2 })
+        await again.close()
+    }
+
+    @Test func inlinePictureBecomesAnIcon() async throws {
+        let s = try DocumentSession(data: fixture("inline.pages"), title: "Inline", isProject: false)
+        await s.start()
+        let picture = try #require(s.images.first)
+        #expect(picture.isInline && picture.role == .picture && picture.frame.width > 20)
+        try await s.replace(picture, with: try await s.add(pdf("Inline.pdf")))
+        let icon = try #require(s.icons.first)
+        #expect(icon.isInline && abs(icon.frame.width - picture.frame.width) < 1 && abs(icon.frame.height - picture.frame.height) < 1)
+        try keep(try await s.export(.word, password: nil), "inline.docx"); try keep(try await s.export(.pdf, password: nil), "inline.pdf")
+        await s.close()
+    }
+
+    @Test func editingTextKeepsFormatting() async throws {
+        let s = try await session("long.pages")
+        // Click a word on the first page and change one in the same paragraph.
+        let page = try #require(s.pdf?.page(at: 0)), spot = try #require(page.string.flatMap { ($0 as NSString).range(of: "Bold part") })
+        let box = try #require(PageMap.characters(on: page).bounds[spot.location])
+        let p = try #require(try await s.paragraph(at: CGPoint(x: box.midX, y: box.midY), page: 0))
+        #expect(p.text.contains("Bold part") && p.styles.count == p.text.unicodeScalars.count && Set(p.styles.map(\.font)).count > 1)
+        #expect(p.frame.contains(CGPoint(x: box.midX, y: box.midY)) && p.text.unicodeScalars.dropFirst(p.caret).first == "B")
+        let i = try #require(p.text.range(of: "Bold part")), at = p.text.unicodeScalars.distance(from: p.text.startIndex, to: i.lowerBound)
+        let new = p.text.replacingOccurrences(of: "Bold part", with: "Bold and brave 🎈 part")
+        var styles = p.styles
+        styles.insert(contentsOf: Array(repeating: p.styles[at + 4], count: 12), at: at + 4)
+        try await undoable(s) { try await s.commit(p, text: new, styles: styles) }
+        #expect(text(s, 0).contains("Bold and brave"))
+        let q = try #require(try await s.paragraph(at: CGPoint(x: box.midX, y: box.midY), page: 0))
+        #expect(q.text == new && q.styles == styles)
+        s.undoManager = undo; undo.undo(); await s.settleChanges(); s.undoManager = nil
+        #expect(try await s.paragraph(at: CGPoint(x: box.midX, y: box.midY), page: 0)?.text == p.text)
+
+        // Colour and size survive a round trip.
+        let r = try #require(try await s.paragraph(at: CGPoint(x: box.midX, y: box.midY), page: 0))
+        var coloured = r.styles
+        for k in 0..<5 { coloured[k].size = 18; coloured[k].color = [0, 20_000, 50_000] }
+        try await s.commit(r, text: r.text, styles: coloured)
+        let t = try #require(try await s.paragraph(at: CGPoint(x: box.midX, y: box.midY), page: 0))
+        #expect(t.styles.prefix(5).allSatisfy { $0.size == 18 && $0.color[2] > 40_000 } && t.styles[5] == r.styles[5])
+        await s.close()
+    }
+
+    @Test func everyParagraphOnAPageCanBeClicked() async throws {
+        let s = try await session("long.pages")
+        for number in [1, 2, 20] {
+            let page = try #require(s.pdf?.page(at: number)), string = try #require(page.string) as NSString
+            for line in try #require(page.selection(for: page.bounds(for: .mediaBox))).selectionsByLine() {
+                let words = (line.string ?? "").trimmingCharacters(in: .whitespaces), box = line.bounds(for: page)
+                guard words.count > 20 else { continue }
+                let p = try #require(try await s.paragraph(at: CGPoint(x: box.midX, y: box.midY), page: number))
+                #expect(p.text.contains(words.prefix(18)) || p.text.contains(words.suffix(18)), "\(words)")
+            }
+            #expect(string.length > 100)
+        }
+        await s.close()
+    }
+
+    @Test func findAndReplace() async throws {
+        let s = try await session("long.pages")
+        let hits = s.find("bold part"); #expect(hits.count > 200)
+        #expect(!s.rects(of: hits[0]).isEmpty)
+        #expect(s.find("bold part", matchCase: true).isEmpty)
+        try await s.replace(Array(hits.prefix(1)), with: "Swapped")
+        #expect(s.find("Swapped").count == 1 && s.find("bold part").count == hits.count - 1)
+        try await s.replace(s.find("bold part"), with: "Strong bit")
+        #expect(s.find("bold part").isEmpty && s.find("Strong bit").count == hits.count - 1)
+        await s.close()
+    }
+
+    @Test(arguments: [-1, 1, 30]) func importingPDFPages(after: Int) async throws {
+        let s = try await session("long.pages")
+        let before = s.pageCount, first = text(s, 0), next = after + 1 < before ? text(s, after + 1) : ""
+        let (id, source) = try s.addSource(pdf("Slides.pdf", pages: 3))
+        #expect(source.pageCount == 3)
+        let last = min(after, before - 1)
+        try await undoable(s) { try await s.importPages((0..<3).map { ($0, PagePlacement()) }, source: id, name: "Slides.pdf", after: last) }
+        #expect(s.pageCount == before + 3, "after \(after)")
+        for i in 0..<3 { #expect(text(s, last + 1 + i).contains("Slides.pdf page \(i + 1)"), "after \(after): page \(last + 1 + i)") }
+        if after >= 0 { #expect(text(s, 0) == first) }
+        if !next.isEmpty { #expect(text(s, last + 4).prefix(300) == next.prefix(300)) }
+        #expect(s.images.filter { if case .importedPage = $0.role { $0.frame.width > 600 } else { false } }.count == 3)
+
+        if after == 1 {
+            // Text added before them pushes the pages along, and they follow.
+            let page = try #require(s.pdf?.page(at: 0)), box = try #require(PageMap.characters(on: page).bounds[(page.string! as NSString).range(of: "Section 1").location])
+            let p = try #require(try await s.paragraph(at: CGPoint(x: box.midX, y: box.midY), page: 0))
+            let more = p.text + String(repeating: "\nExtra line", count: 60)
+            try await s.commit(p, text: more, styles: Array(repeating: p.styles[0], count: more.unicodeScalars.count))
+            let homes = s.images.compactMap { image -> Int? in if case .importedPage = image.role { image.page } else { nil } }.sorted()
+            #expect(homes.count == 3 && homes[0] > 2 && homes[2] == homes[0] + 2)
+            for (i, home) in homes.enumerated() where homes.count == 3 { #expect(text(s, home).contains("Slides.pdf page \(i + 1)")) ; #expect(!text(s, home).contains("Extra line")) }
+
+            // Crop one page, then remove one.
+            let ids = s.state.pages.map(\.id)
+            var half = PagePlacement(); half.mode = .fill; half.crop.bottom = 396
+            try await s.setPlacement([ids[1]: half])
+            #expect(s.importedPage(ids[1])?.placement == half && s.pageCount >= before + 3)
+            try keep(try await s.export(.pdf, password: nil), "imported.pdf"); try keep(try await s.export(.word, password: nil), "imported.docx")
+            let count = s.pageCount
+            try await s.removeImportedPages([ids[0]])
+            #expect(s.pageCount == count - 1 && s.state.pages.count == 2)
+            try await s.removeImportedPages(Set(s.state.pages.map(\.id)))
+            #expect(s.pageCount == count - 3 && s.state.pages.isEmpty)
+        }
+        await s.close()
+    }
+
+    @Test func contentsList() async throws {
+        let s = try await session("long.pages")
+        let a = try await s.add(pdf("Alpha.pdf")), b = try await s.add(pdf("Beta report with a longer name.pdf")), c = try await s.add(pdf("Gamma.pdf"))
+        try await s.embed([(a, 1, CGPoint(x: 300, y: 40)), (b, 4, CGPoint(x: 300, y: 40)), (c, 9, CGPoint(x: 300, y: 40))])
+        try await s.setContents(ContentsList(fileIDs: [a.id, b.id, c.id]), at: .startOfPage(0))
+        let page = text(s, 0)
+        #expect(page.contains("Embedded files") && page.contains("Alpha.pdf") && page.contains("Gamma.pdf"))
+        try keep(try await s.export(.pdf, password: nil), "contents.pdf"); try keep(try await s.export(.word, password: nil), "contents.docx")
+        let out = try #require(PDFDocument(data: try await s.export(.pdf, password: nil)))
+        let targets = out.page(at: 0)!.annotations.filter { $0.type == "Link" }.sorted { $0.bounds.maxY > $1.bounds.maxY }.compactMap { $0.destination?.page.map(out.index) }
+        #expect(targets == [s.pageCount, s.pageCount + 2, s.pageCount + 4])
+
+        var renamed = a; renamed.label = "Zeta"
+        try await s.update(renamed, name: "Rename")
+        #expect(text(s, 0).contains("Zeta") && !text(s, 0).contains("Alpha.pdf"))
+        try await s.remove(try #require(s.icons.first { $0.role == .file(b.id) }))
+        #expect(!text(s, 0).contains("Beta") && s.state.contents?.fileIDs == [a.id, c.id])
+        try await s.removeContents()
+        #expect(!text(s, 0).contains("Embedded files") && !text(s, 0).contains("Zeta") && text(s, 0).contains("Long document"))
+        await s.close()
+    }
+
+    @Test func recoversWhenClosedInPages() async throws {
+        let s = try await session("long.pages")
+        try await PagesBridge.run("close (every document whose name starts with \"Test long.pages\") saving no")
+        try await s.embed([(try await s.add(pdf("Late.pdf")), 0, CGPoint(x: 300, y: 300))])
+        #expect(s.icons.count == 1)
+        await s.close()
+    }
+}

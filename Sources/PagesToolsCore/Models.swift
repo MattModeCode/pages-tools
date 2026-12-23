@@ -99,6 +99,12 @@ public struct ContentsList: Codable, Equatable {
     public var heading: String
     public var showsPageNumbers: Bool
     public var fileIDs: [String]
+    /// The type and line length chosen when the list was added.
+    var font = "HelveticaNeue"
+    var size = 11.0
+    var width = 468.0
+    /// How much wider Pages sets the type than this Mac measures it, once that has been seen. It differs when a font is missing.
+    var scale: Double?
     public init(heading: String = "Embedded files", showsPageNumbers: Bool = true, fileIDs: [String]) {
         self.heading = heading; self.showsPageNumbers = showsPageNumbers; self.fileIDs = fileIDs
     }

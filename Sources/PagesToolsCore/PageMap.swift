@@ -2,6 +2,18 @@ import PDFKit
 
 /// Matches what Pages reports to where it is on the exported page.
 enum PageMap {
+    /// The page's characters by UTF-16 position, and the boxes of those that can be seen.
+    static func characters(on page: PDFPage) -> (characters: [(Int, Unicode.Scalar)], bounds: [Int: CGRect]) {
+        // Selections are used because characterBounds(at:) counts glyphs, and drifts at line breaks and ligatures.
+        var characters: [(Int, Unicode.Scalar)] = [], bounds: [Int: CGRect] = [:], at = 0
+        for scalar in (page.string ?? "").unicodeScalars {
+            characters.append((at, scalar))
+            if !CharacterSet.whitespacesAndNewlines.contains(scalar), let box = page.selection(for: NSRange(location: at, length: scalar.utf16.count))?.bounds(for: page), box.width > 0, box.height > 0 { bounds[at] = box }
+            at += scalar.utf16.count
+        }
+        return (characters, bounds)
+    }
+
     struct Figure { let page: Int; let rect: CGRect; let alt: String }
 
     // MARK: Images

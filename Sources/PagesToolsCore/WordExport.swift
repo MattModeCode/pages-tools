@@ -64,8 +64,8 @@ struct WordExport {
         // Contents entries become links to their icons.
         for paragraph in try document.nodes(forXPath: "//*[local-name()='p']").compactMap({ $0 as? XMLElement }) {
             let texts = try paragraph.nodes(forXPath: "./*[local-name()='r']/*[local-name()='t']")
-            guard let entry = ContentsText.entry(in: texts.compactMap(\.stringValue).joined()) else { continue }
-            for text in texts { text.stringValue = ContentsText.strip(text.stringValue ?? "") }
+            let entry = ContentsText.entry(in: texts.compactMap(\.stringValue).joined())
+            for text in texts { if let value = text.stringValue, value.unicodeScalars.contains(ContentsText.mark) { text.stringValue = ContentsText.strip(value) } }
             guard case .file(let id) = entry, bookmarked.contains(id) else { continue }
             let runs = paragraph.children?.filter { $0.localName == "r" } ?? []
             guard let first = runs.first else { continue }

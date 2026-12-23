@@ -5,7 +5,7 @@ import Foundation
 /// A Pages Tools project: the working Pages document, the embedded files, and how they relate.
 /// It is a zip, or, when it has a password, that zip sealed with AES-256-GCM.
 enum ProjectFile {
-    static let documentName = "document.pages"
+    private static let documentName = "document.pages"
     private static let magic = Data("PTLOCK01".utf8)
 
     /// A key made from the password, so the password itself needn't be kept while a document is open.
@@ -45,19 +45,19 @@ enum ProjectFile {
         return out
     }
 
-    static func pack(_ state: ProjectState, folder: URL) throws -> Data {
+    static func pack(_ state: ProjectState, document: URL, folder: URL) throws -> Data {
         var archive = ZipArchive()
         archive["project.json"] = try JSONEncoder().encode(state)
-        archive[documentName] = try Data(contentsOf: folder.appending(path: documentName))
+        archive[documentName] = try Data(contentsOf: document)
         for path in storedPaths(state) { archive["files/" + path] = try Data(contentsOf: folder.appending(path: "files/" + path)) }
         return try archive.data()
     }
 
-    static func unpack(_ data: Data, into folder: URL) throws -> ProjectState {
+    static func unpack(_ data: Data, document: URL, folder: URL) throws -> ProjectState {
         let archive = try ZipArchive(data)
-        guard let json = archive["project.json"], let document = archive[documentName] else { throw ZipArchive.Failure.notAZip }
+        guard let json = archive["project.json"], let pages = archive[documentName] else { throw ZipArchive.Failure.notAZip }
         let state = try JSONDecoder().decode(ProjectState.self, from: json)
-        try document.write(to: folder.appending(path: documentName))
+        try pages.write(to: document)
         for path in storedPaths(state) {
             // Names come from the file being opened, so none may point outside the folder.
             guard !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0 == ".." || $0.isEmpty }), let body = archive["files/" + path] else { throw ZipArchive.Failure.damaged(path) }

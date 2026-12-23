@@ -72,7 +72,7 @@ func samplePDF(pages: Int, size: CGSize = CGSize(width: 612, height: 792), text:
         var zip = ZipArchive()
         zip["project.json"] = try JSONEncoder().encode(state); zip["document.pages"] = Data(); zip["files/../../evil/x.pdf"] = Data("x".utf8)
         let folder = try temporaryFolder()
-        #expect(throws: ZipArchive.Failure.self) { try ProjectFile.unpack(zip.data(), into: folder) }
+        #expect(throws: ZipArchive.Failure.self) { try ProjectFile.unpack(zip.data(), document: folder.appending(path: "d.pages"), folder: folder) }
     }
 }
 
@@ -169,6 +169,7 @@ func samplePDF(pages: Int, size: CGSize = CGSize(width: 612, height: 792), text:
     @Test func contentsCodes() {
         let line = ContentsText.code(.file("09afbe37")) + "Report"
         #expect(ContentsText.entry(in: line) == .file("09afbe37")); #expect(ContentsText.strip(line) == "Report")
+        #expect(ContentsText.entry(in: ContentsText.code(.page("09afbe37")) + "\u{0c}") == .page("09afbe37"))
         #expect(ContentsText.entry(in: ContentsText.code(.heading) + "Files") == .heading); #expect(ContentsText.entry(in: "Report") == nil)
     }
 }
@@ -228,6 +229,21 @@ func samplePDF(pages: Int, size: CGSize = CGSize(width: 612, height: 792), text:
 
 @Suite struct PlacementTests {
     let letter = CGSize(width: 612, height: 792)
+    @Test func characterBoxesFollowTheText() throws {
+        let document = try #require(PDFDocument(data: fixture("tagged.pdf")))
+        defer { withExtendedLifetime(document) {} }
+        let page = document.page(at: 0)!, (characters, bounds) = PageMap.characters(on: page)
+        let lines = try #require(page.selection(for: page.bounds(for: .mediaBox))).selectionsByLine()
+        #expect(lines.count > 3)
+        var at = 0
+        for line in lines {
+            let text = (line.string ?? "").trimmingCharacters(in: .newlines), box = line.bounds(for: page).insetBy(dx: -3, dy: -3)
+            let start = (page.string! as NSString).range(of: text, range: NSRange(location: at, length: (page.string! as NSString).length - at)).location
+            for (i, _) in characters where i >= start && i < start + text.utf16.count { if let b = bounds[i] { #expect(box.contains(CGPoint(x: b.midX, y: b.midY))) } }
+            at = start + text.utf16.count
+        }
+    }
+
     @Test func fitAndFill() {
         var p = PagePlacement()
         let fit = p.destination(source: CGSize(width: 792, height: 612), page: letter)
