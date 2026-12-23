@@ -482,20 +482,28 @@ struct CanvasView: NSViewRepresentable {
         }
         if let page, let lines = page.selection(for: page.bounds(for: .mediaBox))?.selectionsByLine() {
             for line in lines {
-                guard let text = line.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { continue }
-                let box = line.bounds(for: page)
-                out.append(item(.staticText, text, box) { [canvas, index] in canvas.beginEditing(page: index, at: CGPoint(x: box.midX, y: box.midY)) })
+                let whole = line.bounds(for: page)
+                // Text on both sides of an icon is one line to PDFKit. Its box would cover the icon.
+                var parts = [whole]
+                for image in images where !image.isInline {
+                    parts = parts.flatMap { part in
+                        guard part.intersects(image.frame.insetBy(dx: 1, dy: 1)) else { return [part] }
+                        let left = CGRect(x: part.minX, y: part.minY, width: image.frame.minX - part.minX, height: part.height)
+                        let right = CGRect(x: image.frame.maxX, y: part.minY, width: part.maxX - image.frame.maxX, height: part.height)
+                        return [left, right].filter { $0.size.width > 4 }
+                    }
+                }
+                if parts.isEmpty { parts = [whole] }
+                for box in parts {
+                    let string = parts.count == 1 ? line.string : page.selection(for: box.insetBy(dx: 0, dy: box.height * 0.3))?.string
+                    // PDFKit reads pictures as U+FFFC.
+                    guard let text = string?.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { continue }
+                    out.append(item(.staticText, text, box) { [canvas, index] in canvas.beginEditing(page: index, at: CGPoint(x: box.midX, y: box.midY)) })
+                }
             }
         }
         access = out
         return out
-    }
-    /// A line that runs around an icon covers it too, so icons come first.
-    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        let items = (accessibilityChildren() ?? []).compactMap { $0 as? AccessItem }.filter { $0.accessibilityFrame().contains(point) }
-        if let icon = items.first(where: { $0.accessibilityRole() == .button }) { return icon }
-        if let editor = subviews.first(where: { $0 is ParagraphEditor }), editor.accessibilityFrame().contains(point) { return editor.accessibilityHitTest(point) }
-        return items.first ?? self
     }
 }
 

@@ -24,9 +24,13 @@ extension PagesTests {
             #expect(done()); canvas.refresh()
         }
 
-        // Text runs along both sides of the icon, and pointing at it still finds the icon.
-        let page = canvas.pages[0], middle = window.convertPoint(toScreen: page.convert(CGPoint(x: s.icons[0].frame.midX, y: s.icons[0].frame.midY), to: nil))
-        #expect((page.accessibilityHitTest(middle) as? NSAccessibilityElement)?.accessibilityLabel() == "Icon for A.pdf")
+        // Text runs along both sides of the icon, and none of it covers the icon.
+        let parts = (canvas.pages[0].accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+        let icon = try #require(parts.first { $0.accessibilityLabel() == "Icon for A.pdf" }).accessibilityFrame()
+        let lines = parts.filter { $0.accessibilityRole() == .staticText }
+        #expect(lines.count > 20 && !lines.contains { $0.accessibilityFrame().intersects(icon.insetBy(dx: 3, dy: 3)) })
+        let beside = lines.filter { abs($0.accessibilityFrame().midY - icon.midY) < 10 }
+        #expect(beside.count == 2)
 
         try press(48); #expect(model.selection == s.icons[0])
         try press(48); #expect(model.selection == s.icons[1])
