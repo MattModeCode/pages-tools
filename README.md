@@ -9,22 +9,24 @@ A Mac app that works alongside Apple Pages. It opens a Pages document, lets you 
 
 It opens a copy, so the original document never changes. [PLAN.md](PLAN.md) has the full scope, and [Help.html](Resources/Help.html) is the user guide.
 
-## Requirements
+## Install
 
-- macOS 26 or later, on Apple Silicon or Intel
-- Apple Pages
-- Xcode 26 to build
+You need macOS 26 or later, on Apple Silicon or Intel, and Apple Pages.
+
+1. Download an installer from [Releases](https://github.com/MattModeCode/pages-tools/releases/latest). Both work on either kind of Mac. Drag the app to Applications from the `.dmg`, or open the `.pkg` and follow its steps.
+2. macOS blocks it the first time, because it isn't notarized by Apple. Open System Settings > Privacy & Security, scroll down and click **Open Anyway**.
+3. The first time you open a document, macOS asks whether Pages Tools may control Pages. Allow it: Pages Tools can't work without that.
 
 ## Build
 
+You need Xcode 26.
+
 ```sh
-scripts/build.sh        # build/Pages Tools.app
-scripts/build.sh dmg    # also build/Pages Tools.dmg
+scripts/build.sh               # build/Pages Tools.app
+scripts/build.sh installers    # also the .dmg and .pkg
 ```
 
-The script signs with the first certificate it finds. To make an installer that opens on other Macs without a warning, set `SIGN_ID` to a Developer ID Application certificate and `NOTARY_PROFILE` to a `notarytool` profile.
-
-The first time it opens a document, macOS asks whether Pages Tools may control Pages. It can't work without that.
+To make a disk image that opens on other Macs without a warning, set `SIGN_ID` to a Developer ID Application certificate and `NOTARY_PROFILE` to a `notarytool` profile.
 
 ## Test
 

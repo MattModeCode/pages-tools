@@ -31,6 +31,15 @@ struct PagesTests {
         s.undoManager = nil
     }
 
+    /// A request is cancelled when the one beside it fails. It must still wait for its process to end.
+    @Test func cancelledRequest() async throws {
+        for _ in 0..<40 {
+            let request = Task { try await PagesBridge.run("return 1") }
+            request.cancel()
+            #expect(try await request.value == "1")
+        }
+    }
+
     @Test func lockedDocument() async throws {
         let s = try DocumentSession(data: fixture("locked.pages"), title: "Locked", isProject: false)
         await s.start()

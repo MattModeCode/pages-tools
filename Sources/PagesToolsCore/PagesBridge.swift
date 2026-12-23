@@ -7,7 +7,7 @@ public enum PagesError: LocalizedError {
         case .notInstalled: "Pages isn’t installed on this Mac. Pages Tools needs it to open documents."
         case .notAllowed: "Pages Tools isn’t allowed to control Pages. Turn it on in System Settings › Privacy & Security › Automation."
         case .notOpen: "The document was closed in Pages."
-        case .timedOut: "Pages didn’t respond in time."
+        case .timedOut: "Pages didn’t respond in time. If this keeps happening, quit Pages and try again."
         case .script(let message): message
         }
     }
@@ -84,7 +84,8 @@ final class PagesBridge {
         async let err = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }.value
         var text = String(decoding: await out, as: UTF8.self)
         let message = String(decoding: await err, as: UTF8.self)
-        for await _ in ended {}
+        // On its own task: a cancelled one stops waiting at once, and a running process has no status to read.
+        await Task.detached { for await _ in ended {} }.value
         watchdog.cancel()
         guard process.terminationStatus == 0 else {
             if process.terminationReason == .uncaughtSignal || message.contains("(-1712)") { throw PagesError.timedOut }
