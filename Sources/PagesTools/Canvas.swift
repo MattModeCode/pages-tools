@@ -490,6 +490,13 @@ struct CanvasView: NSViewRepresentable {
         access = out
         return out
     }
+    /// A line that runs around an icon covers it too, so icons come first.
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        let items = (accessibilityChildren() ?? []).compactMap { $0 as? AccessItem }.filter { $0.accessibilityFrame().contains(point) }
+        if let icon = items.first(where: { $0.accessibilityRole() == .button }) { return icon }
+        if let editor = subviews.first(where: { $0 is ParagraphEditor }), editor.accessibilityFrame().contains(point) { return editor.accessibilityHitTest(point) }
+        return items.first ?? self
+    }
 }
 
 /// Everything drawn over a page that isn't part of it: handles, guides, and an icon being dragged.

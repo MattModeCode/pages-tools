@@ -24,6 +24,10 @@ extension PagesTests {
             #expect(done()); canvas.refresh()
         }
 
+        // Text runs along both sides of the icon, and pointing at it still finds the icon.
+        let page = canvas.pages[0], middle = window.convertPoint(toScreen: page.convert(CGPoint(x: s.icons[0].frame.midX, y: s.icons[0].frame.midY), to: nil))
+        #expect((page.accessibilityHitTest(middle) as? NSAccessibilityElement)?.accessibilityLabel() == "Icon for A.pdf")
+
         try press(48); #expect(model.selection == s.icons[0])
         try press(48); #expect(model.selection == s.icons[1])
         try press(48, .shift); #expect(model.selection == s.icons[0])
