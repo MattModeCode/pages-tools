@@ -120,6 +120,27 @@ struct PagesTests {
         await s.close()
     }
 
+    /// Autosave comes at any time and can't wait, so it gets the last finished state.
+    @Test func savingDuringAChange() async throws {
+        let s = try await session("long.pages")
+        let first = try await s.add(pdf("First.pdf")), second = try await s.add(pdf("Second.pdf"))
+        try await s.embed([(first, 0, CGPoint(x: 200, y: 240))])
+        let change = Task { try await s.embed([(second, 0, CGPoint(x: 400, y: 240))]) }
+        while s.activity == nil { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(s.activity != nil)
+        let during = try s.projectData()
+        try await change.value
+        let after = try s.projectData()
+        await s.close()
+        for (data, names) in [(during, ["First.pdf"]), (after, ["First.pdf", "Second.pdf"])] {
+            let again = try DocumentSession(data: data, title: "Again", isProject: true)
+            await again.start()
+            #expect(again.phase == .ready && again.icons.count == names.count && again.usedFiles.map(\.name).sorted() == names)
+            await again.close()
+        }
+    }
+
     @Test func textBoxesThatSayTheSame() async throws {
         let s = try await session("long.pages")
         for x in [60, 170, 280, 390] { try await PagesBridge.run("tell page 1 of document id (item 1 of argv)\nset box to make new shape with properties {position:{\(x), 600}, width:90, height:40}\nset object text of box to \"Same\"\nend tell", [s.bridge.id]) }

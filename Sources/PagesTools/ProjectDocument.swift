@@ -71,20 +71,18 @@ import PagesToolsCore
         }
     }
 
-    override func save(to url: URL, ofType typeName: String, for operation: NSDocument.SaveOperationType, completionHandler: @escaping (Error?) -> Void) {
-        Task {
-            // An automatic save shouldn't interrupt typing.
-            if operation == .saveOperation || operation == .saveAsOperation || operation == .saveToOperation { await model?.finishEditing() }
-            await session?.settleChanges()
-            super.save(to: url, ofType: typeName, for: operation, completionHandler: completionHandler)
-        }
+    /// Puts what is being typed, and changes that are still being made, into the document first. Saving itself must never
+    /// wait for them: it holds a lock that AppKit blocks the main thread for whenever a change is recorded.
+    private func settle() async {
+        await model?.finishEditing()
+        await session?.settleChanges()
     }
+    override func save(_ sender: Any?) { Task { await settle(); super.save(sender) } }
+    override func saveAs(_ sender: Any?) { Task { await settle(); super.saveAs(sender) } }
+    override func duplicate(_ sender: Any?) { Task { await settle(); super.duplicate(sender) } }
 
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
-        Task {
-            await model?.finishEditing()
-            super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
-        }
+        Task { await settle(); super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
     }
 
     override func close() {
@@ -94,7 +92,7 @@ import PagesToolsCore
 
     /// Saves what hasn't been saved and removes the working copy.
     func finish() async {
-        await model?.finishEditing()
+        await settle()
         if hasUnautosavedChanges, session?.phase == .ready { await withCheckedContinuation { done in autosave(withImplicitCancellability: false) { _ in done.resume() } } }
         await session?.close()
     }

@@ -194,6 +194,8 @@ public final class DocumentSession {
     // MARK: Changes
 
     private struct Checkpoint { let document: URL; let state: ProjectState }
+    /// How the project was before the change that is being made, so that it can be saved at any time.
+    private var stable: Checkpoint?
 
     private func checkpoint() throws -> Checkpoint {
         let url = folder.appending(path: "undo-\(UUID().uuidString).pages")
@@ -209,8 +211,9 @@ public final class DocumentSession {
         let task = Task { @MainActor () throws -> T in
             await previous?.value
             activity = name
-            defer { activity = nil }
+            defer { activity = nil; stable = nil }
             let before = try checkpoint()
+            stable = Checkpoint(document: before.document, state: used)
             do {
                 let value: T
                 do { value = try await work() } catch PagesError.notOpen {
@@ -252,9 +255,10 @@ public final class DocumentSession {
         tail = Task { @MainActor in
             await previous?.value
             activity = name
-            defer { activity = nil }
+            defer { activity = nil; stable = nil }
             do {
-                slot.value = try checkpoint()
+                let now = try checkpoint()
+                slot.value = now; stable = Checkpoint(document: now.document, state: used)
                 try await restore(target)
                 onChange?()
             } catch { fail(error) }
@@ -664,8 +668,8 @@ public final class DocumentSession {
         let margin = 12.0
         return objects.filter { object in !object.isEmpty && object.maxX > column.lowerBound && object.minX < column.upperBound && !boxes.contains { object.contains(CGPoint(x: $0.midX, y: $0.midY)) } }.map { object in
             let beside = boxes.filter { $0.midY > object.minY && $0.midY < object.maxY }, overlapping = boxes.filter { $0.midX > object.minX && $0.midX < object.maxX }
-            let left = beside.filter { $0.midX < object.midX }.map(\.maxX).max().map { max($0, object.minX - margin) } ?? min(column.lowerBound, object.minX)
-            let right = beside.filter { $0.midX > object.midX }.map(\.minX).min().map { min($0, object.maxX + margin) } ?? max(column.upperBound, object.maxX)
+            let left = beside.filter { $0.midX < object.midX }.map(\.maxX).max().map { max($0, object.minX - margin) } ?? column.lowerBound - 1000
+            let right = beside.filter { $0.midX > object.midX }.map(\.minX).min().map { min($0, object.maxX + margin) } ?? column.upperBound + 1000
             let top = min(object.maxY + margin, overlapping.filter { $0.midY > object.midY }.map(\.minY).min() ?? .infinity)
             let bottom = max(object.minY - margin, overlapping.filter { $0.midY < object.midY }.map { $0.minY + lineHeight }.max() ?? -.infinity)
             return .init(object: object, space: CGRect(x: left, y: min(bottom, top - 1), width: max(1, right - left), height: max(1, top - bottom)))
@@ -1085,13 +1089,19 @@ public final class DocumentSession {
         onChange?()
     }
 
-    /// The project, ready to write to disk. Call `settleChanges()` first.
+    /// The state without the files and pages that are only kept for undo.
+    private var used: ProjectState {
+        var state = state
+        let files = Set(usedFiles.map(\.id)), pages = Set(images.compactMap { if case .importedPage(let id) = $0.role { id } else { nil } })
+        state.files.removeAll { !files.contains($0.id) }
+        state.pages.removeAll { !pages.contains($0.id) }
+        return state
+    }
+
+    /// The project, ready to write to disk. A change that is still being made isn't in it unless `settleChanges()` came first.
     public func projectData() throws -> Data {
-        var saved = state
-        let used = Set(usedFiles.map(\.id)), shown = Set(images.compactMap { if case .importedPage(let id) = $0.role { id } else { nil } })
-        saved.files.removeAll { !used.contains($0.id) }
-        saved.pages.removeAll { !shown.contains($0.id) }
-        let data = try ProjectFile.pack(saved, document: document, folder: folder)
+        let now = stable ?? Checkpoint(document: document, state: used)
+        let data = try ProjectFile.pack(now.state, document: now.document, folder: folder)
         return try key.map { try ProjectFile.lock(data, with: $0) } ?? data
     }
 

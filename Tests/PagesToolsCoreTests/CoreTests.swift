@@ -92,8 +92,8 @@ func samplePDF(pages: Int, size: CGSize = CGSize(width: 612, height: 792), text:
         let object = CGRect(x: 100, y: 110, width: 60, height: 50), band: (CGFloat) -> Bool = { $0 > 95 && $0 < 170 }
         func space(_ free: @escaping (CGFloat, CGFloat) -> Bool) -> CGRect? { DocumentSession.obstacles([object], among: page(free), column: 0...300, lineHeight: 14).first?.space }
         #expect(space { x, y in !band(y) || x < 80 || x > 175 }.map { $0.minX == 88 && $0.maxX == 172 && $0.minY >= 98 && $0.maxY <= 172 } == true)
-        #expect(space { x, y in !band(y) || x < 80 }.map { $0.minX == 88 && $0.maxX == 300 } == true)
-        #expect(space { _, y in !band(y) }.map { $0.minX == 0 && $0.maxX == 300 } == true)
+        #expect(space { x, y in !band(y) || x < 80 }.map { $0.minX == 88 && $0.maxX > 302 } == true)
+        #expect(space { _, y in !band(y) }.map { $0.minX < 0 && $0.maxX > 302 } == true)
         #expect(space { _, _ in true } == nil)
     }
     @MainActor @Test func fillsInMissingFrames() {
