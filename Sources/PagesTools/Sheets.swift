@@ -77,7 +77,7 @@ struct ExportSheet: View {
             if files.contains(where: { $0.kind == .audio }), format != .word {
                 Note("Recordings are attached to their icons. The recipient needs an app that opens PDF attachments, such as Adobe Acrobat. Preview can’t play them.", isWarning: true)
             }
-            if format == .word, !files.isEmpty { Note("Word on Mac shows the icons but may not open the files inside them. For Mac recipients, export a PDF.", isWarning: true) }
+            if format == .word, !files.isEmpty { Note("Word on Mac shows the icons but can’t open the files inside them. For people on a Mac, export a PDF.", isWarning: true) }
             if format == .pdf, files.contains(where: \.hasUnlockedCopy) { Note("Pages from your protected PDFs are added without their passwords.", isWarning: true) }
             if !missing.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -188,7 +188,7 @@ struct ContentsSheet: View {
     var body: some View {
         let files = model.session.usedFiles, current = model.session.state.contents
         SheetFrame(title: "Embedded Files in Contents", action: current == nil ? "Add List" : "Update List", isReady: !chosen.isEmpty, cancel: { model.sheet = nil }, confirm: apply) {
-            Text("Pages keeps its own table of contents to itself, so this adds a matching list next to it. Names and page numbers stay up to date. In an exported PDF or Word file, each entry is a link.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Pages doesn’t let other apps change its table of contents, so this adds a matching list. Names and page numbers stay up to date. In an exported PDF or Word file, each entry is a link.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if files.isEmpty { ContentUnavailableView("No embedded files", systemImage: "paperclip", description: Text("Embed a file first, then list it here.")) } else {
                 List(files) { file in
                     Toggle(isOn: Binding(get: { chosen.contains(file.id) }, set: { if $0 { chosen.insert(file.id) } else { chosen.remove(file.id) } })) {

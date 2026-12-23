@@ -20,7 +20,7 @@ import SwiftUI
         window.tabbingMode = .automatic
 
         let sidebar = NSSplitViewItem(sidebarWithViewController: NSHostingController(rootView: ThumbnailsView(model: model)))
-        sidebar.minimumThickness = 150; sidebar.maximumThickness = 260; sidebar.canCollapse = true
+        sidebar.minimumThickness = 180; sidebar.maximumThickness = 260; sidebar.canCollapse = true
         let centre = NSSplitViewItem(viewController: NSHostingController(rootView: DocumentView(model: model)))
         centre.minimumThickness = 420
         let inspector = NSSplitViewItem(inspectorWithViewController: NSHostingController(rootView: FormatView(model: model)))

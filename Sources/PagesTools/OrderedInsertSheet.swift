@@ -235,9 +235,11 @@ private struct SortKeys: View {
                             .popover(isPresented: Binding(get: { ordering == key.id }, set: { if !$0 { ordering = nil } })) { CustomOrder(order: Binding(get: { key.customOrder ?? [] }, set: { key.customOrder = $0 })) { key.customOrder = nil; ordering = nil } }
                     }
                     Spacer()
-                    Button("Move Up", systemImage: "arrow.up") { rule.keys.swapAt(i, i - 1) }.disabled(i == 0)
-                    Button("Remove", systemImage: "minus") { rule.keys.removeAll { $0.id == key.id } }
-                }.labelStyle(TightLabels()).buttonStyle(.borderless)
+                    Group {
+                        Button("Move Up", systemImage: "arrow.up") { rule.keys.swapAt(i, i - 1) }.disabled(i == 0)
+                        Button("Remove", systemImage: "minus") { rule.keys.removeAll { $0.id == key.id } }
+                    }.labelStyle(TightLabels()).buttonStyle(.borderless)
+                }
             }
         }
     }

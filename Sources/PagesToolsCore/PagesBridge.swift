@@ -97,6 +97,23 @@ final class PagesBridge {
         return text
     }
 
+    /// The first time, macOS asks the person whether this app may control Pages. That can take them
+    /// a while, so it is waited for on its own instead of counting as Pages being slow.
+    private static func waitForPermission(_ appID: String) async throws {
+        for _ in 0..<60 {
+            let status = await withCheckedContinuation { done in
+                DispatchQueue.global().async {
+                    let target = NSAppleEventDescriptor(bundleIdentifier: appID)
+                    done.resume(returning: AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true))
+                }
+            }
+            if status == OSStatus(errAEEventNotPermitted) { throw PagesError.notAllowed }
+            if status != OSStatus(procNotFound) { return }
+            // Pages is still starting.
+            try await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
     let file: URL
     private(set) var id = ""
 
@@ -112,6 +129,7 @@ final class PagesBridge {
         configuration.addsToRecentItems = false
         // Opening through macOS, not by script, is what grants sandboxed Pages access to the file.
         try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: configuration)
+        try await Self.waitForPermission(appID)
         let found = try await Self.run("""
             repeat \(showPages ? 3000 : 300) times
                 repeat with d in documents
