@@ -1,6 +1,5 @@
 import PagesToolsCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The common frame of a sheet: a title, content, and buttons along the bottom.
 struct SheetFrame<Content: View, Extra: View>: View {
@@ -55,8 +54,6 @@ struct ExportSheet: View {
     @State private var usesPassword = false
     @State private var password = ""
     @State private var again = ""
-    @State private var isWorking = false
-    @State private var failure: String?
 
     private var session: DocumentSession { model.session }
     private static let formats: [(DocumentSession.ExportFormat, String, String)] = [
@@ -67,7 +64,7 @@ struct ExportSheet: View {
 
     var body: some View {
         let files = session.usedFiles, missing = session.unmatched, size = files.reduce(0) { $0 + $1.size }
-        SheetFrame(title: "Export Your Document", action: isWorking ? "Exporting…" : "Export…", isReady: !isWorking && (!usesPassword || !password.isEmpty && password == again), cancel: { model.sheet = nil }, confirm: export) {
+        SheetFrame(title: "Export Your Document", action: "Export…", isReady: !usesPassword || !password.isEmpty && password == again, cancel: { model.sheet = nil }, confirm: { model.export(format, password: usesPassword ? password : nil) }) {
             Picker("Format", selection: $format) {
                 ForEach(Self.formats, id: \.0) { item in
                     VStack(alignment: .leading, spacing: 2) { Text(item.1); Text(item.2).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }.tag(item.0).padding(.vertical, 3)
@@ -92,27 +89,7 @@ struct ExportSheet: View {
             Toggle("Require a password to open", isOn: $usesPassword)
             if usesPassword { Group { NewPassword(password: $password, again: $again) }.frame(width: 260).padding(.leading, 20) }
             else if session.hasPassword { Note("Your document is protected, but the exported file won’t be unless you set a password here.", isWarning: true) }
-            if let failure { Text(failure).foregroundStyle(.red).font(.callout).fixedSize(horizontal: false, vertical: true) }
-        }.frame(width: 500).disabled(isWorking)
-    }
-
-    private func export() {
-        let panel = NSSavePanel(), format = format
-        panel.nameFieldStringValue = (model.document?.displayName ?? session.title).replacingOccurrences(of: ".pagestools", with: "") + "." + format.fileExtension
-        panel.allowedContentTypes = [UTType(filenameExtension: format.fileExtension)!]
-        let finish = { (answer: NSApplication.ModalResponse) in
-            guard answer == .OK, let url = panel.url else { return }
-            isWorking = true; failure = nil
-            Task {
-                defer { isWorking = false }
-                do {
-                    try await session.export(format, password: usesPassword ? password : nil).write(to: url, options: .atomic)
-                    model.sheet = nil
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                } catch { failure = error.localizedDescription }
-            }
-        }
-        if let window = model.controller?.window?.attachedSheet { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+        }.frame(width: 500)
     }
 }
 

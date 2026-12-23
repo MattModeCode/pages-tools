@@ -1,6 +1,7 @@
 import AppKit
 import PagesToolsCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The state of one editor window: what is selected, what is showing, and the actions that change the document.
 @MainActor @Observable final class EditorModel {
@@ -147,6 +148,22 @@ import SwiftUI
         panel.message = message
         let finish = { (answer: NSApplication.ModalResponse) in if answer == .OK { done(panel.urls) } }
         if let window = controller?.window { panel.beginSheetModal(for: window.attachedSheet ?? window, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
+
+    /// The sheet makes way for the save panel, and the window shows the progress, like in Pages.
+    func export(_ format: DocumentSession.ExportFormat, password: String?) {
+        sheet = nil
+        let panel = NSSavePanel(), session = session
+        panel.nameFieldStringValue = (document?.displayName ?? session.title).replacingOccurrences(of: ".pagestools", with: "") + "." + format.fileExtension
+        panel.allowedContentTypes = [UTType(filenameExtension: format.fileExtension)!]
+        let finish = { (answer: NSApplication.ModalResponse) in
+            guard answer == .OK, let url = panel.url else { return }
+            self.attempt {
+                try await session.export(format, password: password).write(to: url, options: .atomic)
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+        }
+        if let window = controller?.window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
     }
 
     func remove(_ image: PlacedImage) {
