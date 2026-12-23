@@ -278,11 +278,15 @@ struct PagesTests {
         #expect(bullets() == before && (text(s, 0) + text(s, 1)).contains("Delta.pdf"))
         // Next to an icon, the list stops short of it and still shows whole names.
         try await s.embed([(b, 0, CGPoint(x: 430, y: 660))])
+        renamed.label = "Mountain photo.tiff"
+        try await s.update(renamed, name: "Rename")
         try await s.setContents(ContentsList(fileIDs: [a.id, b.id, d.id]), at: .startOfPage(0))
-        let icon = try #require(s.icons.first { $0.role == .file(b.id) }).frame, match = try #require(s.find("Beta report with a longer name.pdf").first), row = try #require(s.rects(of: match).first)
-        let line = try #require(s.pdf?.page(at: 0)?.selection(for: CGRect(x: 0, y: row.midY - 1, width: 612, height: 2))?.string)
-        #expect(icon.minY < row.midY && icon.maxY > row.midY && line.contains(" . . .") && line.hasSuffix("1"))
-        #expect(s.pdf?.page(at: 0)?.selection(for: CGRect(x: icon.maxX, y: row.midY - 1, width: 200, height: 2))?.string?.contains(".") != true)
+        let icon = try #require(s.icons.first { $0.role == .file(b.id) }).frame
+        for (name, number) in [("Mountain photo.tiff", "2"), ("Beta report with a longer name.pdf", "1")] {
+            let match = try #require(s.find(name).first), row = try #require(s.rects(of: match).first)
+            let line = try #require(s.pdf?.page(at: 0)?.selection(for: CGRect(x: 0, y: row.midY - 1, width: icon.minX, height: 2))?.string)
+            #expect(icon.minY < row.midY && icon.maxY > row.midY && line.contains(name) && line.contains(" . . .") && line.hasSuffix(" " + number))
+        }
         await s.close()
     }
 

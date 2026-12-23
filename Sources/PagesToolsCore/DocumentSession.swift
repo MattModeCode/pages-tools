@@ -641,9 +641,7 @@ public final class DocumentSession {
         let lines = Self.lines(of: boxes)
         let size = styles.map(\.size).max() ?? 11, gaps = zip(lines, lines.dropFirst()).map { $0.maxY - $1.maxY }.filter { $0 > 0 }.sorted()
         let lineHeight = gaps.isEmpty ? CGFloat(size) * 1.2 : gaps[gaps.count / 2]
-        // Imported pages and anything else with text over it aren't in the way.
-        let objects = target != .body ? [] : images.filter { image in if case .importedPage = image.role { false } else { !image.isInline } }.filter { $0.page == number }.map(\.frame) + snapshot.shapes.filter { $0.page == number }.map { flip($0.frame, number) }
-        let obstacles = Self.obstacles(objects, among: places.compactMap { $0.flatMap { map.bounds[$0] } }, column: column, lineHeight: lineHeight)
+        let obstacles = Self.obstacles(target == .body ? objects(on: number) : [], among: places.compactMap { $0.flatMap { map.bounds[$0] } }, column: column, lineHeight: lineHeight)
         var alignment = NSTextAlignment.left
         if let first = lines.first(where: { line in !obstacles.contains { $0.space.minY < line.maxY && $0.space.maxY > line.minY } }) {
             let left = first.minX - column.lowerBound, right = column.upperBound - first.maxX
@@ -662,10 +660,17 @@ public final class DocumentSession {
                                  caret: min(max(0, index - range.lowerBound), range.count), obstacles: obstacles)
     }
 
+    /// What body text may have to run around. Imported pages aren't in the way.
+    private func objects(on number: Int) -> [CGRect] {
+        images.filter { image in if case .importedPage = image.role { false } else { !image.isInline && image.page == number } }.map(\.frame) + snapshot.shapes.filter { $0.page == number }.map { flip($0.frame, number) }
+    }
+    /// The space Pages leaves around an object unless told otherwise.
+    private static let wrapMargin = 12.0
+
     /// Learns from the text on the page how it runs around each object: on both sides, on one, or only above and below.
     static func obstacles(_ objects: [CGRect], among boxes: [CGRect], column: ClosedRange<CGFloat>, lineHeight: CGFloat) -> [EditableParagraph.Obstacle] {
         // Pages' own distance, when nothing nearer shows that the document uses less.
-        let margin = 12.0
+        let margin = wrapMargin
         return objects.filter { object in !object.isEmpty && object.maxX > column.lowerBound && object.minX < column.upperBound && !boxes.contains { object.contains(CGPoint(x: $0.midX, y: $0.midY)) } }.map { object in
             let beside = boxes.filter { $0.midY > object.minY && $0.midY < object.maxY }, overlapping = boxes.filter { $0.midX > object.minX && $0.midX < object.maxX }
             let left = beside.filter { $0.midX < object.midX }.map(\.maxX).max().map { max($0, object.minX - margin) } ?? column.lowerBound - 1000
@@ -1040,14 +1045,17 @@ public final class DocumentSession {
         return true
     }
 
-    /// How much of a line fits before it wraps or meets an icon. nil if all of it does.
+    /// The width a line should have had, if it wrapped or runs on past an icon. nil if it's fine.
     private func roomFor(_ line: ContentsLine) -> CGFloat? {
         guard case .file = line.entry else { return nil }
         let number = page(ofOffset: line.range.lowerBound), offset = pageStart(number)
         guard let map = pageText(number) else { return nil }
         let boxes = line.range.compactMap { map.body[safe: $0 - offset].flatMap { $0 }.flatMap { map.bounds[$0] } }
-        guard let first = boxes.first, let end = zip(boxes, boxes.dropFirst()).first(where: { $1.midX < $0.minX || $1.minX - $0.maxX > 20 })?.0 else { return nil }
-        return end.maxX - first.minX
+        guard let first = boxes.first, zip(boxes, boxes.dropFirst()).contains(where: { $1.midX < $0.minX || $1.minX - $0.maxX > 20 }) else { return nil }
+        // Pages never breaks before a full stop, so where the text broke says nothing about the room there was.
+        let beside = objects(on: number).filter { $0.minX > first.minX + 40 && $0.minY - Self.wrapMargin < first.maxY && $0.maxY + Self.wrapMargin > first.minY }
+        if let edge = beside.map(\.minX).min() { return edge - Self.wrapMargin - first.minX }
+        return (state.contents?.width ?? 0) - Self.lines(of: boxes).dropFirst().reduce(6) { $0 + $1.width }
     }
 
     /// Compares the dots on the page with the same dots measured here.
