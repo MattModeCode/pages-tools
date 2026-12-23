@@ -125,7 +125,7 @@ private struct IconFormat: View {
     @FocusState private var isNaming: Bool
 
     var body: some View {
-        Picker("Section", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented).labelsHidden().padding(.bottom, 14)
+        Picker("Section", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented).buttonSizing(.flexible).labelsHidden().padding(.bottom, 14)
         if tab == .file {
             Section(title: "Embedded File") {
                 HStack(spacing: 12) {
@@ -229,7 +229,7 @@ struct PlacementControls: View {
     @Binding var placement: PagePlacement
     var body: some View {
         Section(title: "Placement") {
-            Picker("Placement", selection: $placement.mode) { Text("Fit").tag(PagePlacement.Mode.fit); Text("Fill").tag(PagePlacement.Mode.fill); Text("Manual").tag(PagePlacement.Mode.manual) }.pickerStyle(.segmented).labelsHidden()
+            Picker("Placement", selection: $placement.mode) { Text("Fit").tag(PagePlacement.Mode.fit); Text("Fill").tag(PagePlacement.Mode.fill); Text("Manual").tag(PagePlacement.Mode.manual) }.pickerStyle(.segmented).buttonSizing(.flexible).labelsHidden()
             Text(explanation).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if placement.mode == .manual { edges("Space around the page", $placement.margins) }
         }

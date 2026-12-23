@@ -552,7 +552,7 @@ struct CanvasView: NSViewRepresentable {
         }
         if let selected = model.selection, selected.page == page.index {
             let frame = moving ?? selected.frame
-            NSColor(white: 0.45, alpha: 1).setStroke()
+            NSColor(srgbRed: 0.42, green: 0.55, blue: 0.82, alpha: 1).setStroke()
             let outline = NSBezierPath(rect: frame); outline.lineWidth = scale; outline.stroke()
             if !selected.isInline, model.selectedPage == nil {
                 for spot in Self.spots {

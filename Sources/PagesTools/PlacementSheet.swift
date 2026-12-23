@@ -80,7 +80,7 @@ struct PlacementSheet: View {
         if let item = items.first(where: { $0.id == focus }) {
             VStack(alignment: .leading, spacing: 0) {
                 if items.count > 1 {
-                    Picker("Change", selection: $forAll) { Text("All pages").tag(true); Text("This page").tag(false) }.pickerStyle(.segmented).labelsHidden().padding(.bottom, 16)
+                    Picker("Change", selection: $forAll) { Text("All pages").tag(true); Text("This page").tag(false) }.pickerStyle(.segmented).buttonSizing(.flexible).labelsHidden().padding(.bottom, 16)
                         .onChange(of: forAll) { if forAll { set(item.placement) } }
                 }
                 PlacementControls(placement: Binding(get: { item.placement }, set: { set($0) }))
