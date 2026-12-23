@@ -271,6 +271,11 @@ struct PagesTests {
         #expect(!text(s, 0).contains("Gamma") && text(s, 0).contains("Delta.pdf") && s.state.contents?.fileIDs == [a.id, d.id])
         try await s.removeContents()
         #expect(!text(s, 0).contains("Embedded files") && !text(s, 0).contains("Zeta") && text(s, 0).contains("Long document"))
+        // The first page ends in a bulleted list, which the contents list mustn't join.
+        func bullets() -> Int { (0..<3).reduce(0) { $0 + text(s, $1).filter { $0 == "•" }.count } }
+        let before = bullets(); #expect(before == 3)
+        try await s.setContents(ContentsList(fileIDs: [a.id, d.id]), at: .endOfPage(0))
+        #expect(bullets() == before && (text(s, 0) + text(s, 1)).contains("Delta.pdf"))
         await s.close()
     }
 

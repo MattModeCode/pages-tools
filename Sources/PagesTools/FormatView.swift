@@ -85,7 +85,7 @@ private struct TextFormat: View {
                 ControlGroup {
                     Toggle("Bold", systemImage: "bold", isOn: trait(.boldFontMask, traits)).keyboardShortcut("b")
                     Toggle("Italic", systemImage: "italic", isOn: trait(.italicFontMask, traits)).keyboardShortcut("i")
-                }.labelStyle(.iconOnly).toggleStyle(.button).frame(width: 90)
+                }.labelStyle(.iconOnly).toggleStyle(.button).fixedSize()
                 Spacer()
             }
             HStack {

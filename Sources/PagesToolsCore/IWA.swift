@@ -114,18 +114,23 @@ enum IWA {
         return parts.filter { $0.number == 3 }.map { String(decoding: bytes[$0.range], as: UTF8.self) }.joined()
     }
 
-    /// Gives the paragraphs in `range` of the body text the style of the one that starts at `model`.
+    /// Gives the paragraphs in `range` of the body text the paragraph and list style of the one that starts at `model`.
     /// Offsets are in UTF-16 units, and `range` must start and end at the start of a paragraph.
     static func setParagraphStyle(in archive: inout ZipArchive, range: Range<Int>, like model: Int, length: Int) throws {
         try rewrite(&archive) { _, type, bytes, body in
-            guard type == storageType, bodyText(bytes, body)?.utf16.count == length, let styles = fields(bytes, body).first(where: { $0.number == 5 }) else { return nil }
-            let old = table(bytes, styles.range)
-            func style(at position: Int) -> ArraySlice<UInt8>? { old.last { $0.at <= position && $0.value != nil }?.value }
-            guard let wanted = style(at: model), let after = style(at: range.upperBound) else { return nil }
-            let inside: [Entry] = old.filter { range.contains($0.at) && $0.at != range.lowerBound }.map { ($0.at, nil) }
-            let end: [Entry] = range.upperBound < length ? [(range.upperBound, after)] : []
-            let new: [Entry] = old.filter { $0.at < range.lowerBound } + [(range.lowerBound, wanted)] + inside + end + old.filter { $0.at > range.upperBound }
-            return replacing(5, in: bytes, body, with: encoded(new))
+            guard type == storageType, bodyText(bytes, body)?.utf16.count == length else { return nil }
+            var bytes = Array(bytes[body])
+            for number in [5, 7] {
+                guard let styles = fields(bytes, 0..<bytes.count).first(where: { $0.number == number }) else { continue }
+                let old = table(bytes, styles.range)
+                func style(at position: Int) -> ArraySlice<UInt8>? { old.last { $0.at <= position && $0.value != nil }?.value }
+                guard let wanted = style(at: model), let after = style(at: range.upperBound) else { continue }
+                let inside: [Entry] = old.filter { range.contains($0.at) && $0.at != range.lowerBound }.map { ($0.at, nil) }
+                let end: [Entry] = range.upperBound < length ? [(range.upperBound, after)] : []
+                let new: [Entry] = old.filter { $0.at < range.lowerBound } + [(range.lowerBound, wanted)] + inside + end + old.filter { $0.at > range.upperBound }
+                bytes = replacing(number, in: bytes, 0..<bytes.count, with: encoded(new))
+            }
+            return bytes
         }
     }
 
