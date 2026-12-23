@@ -11,7 +11,7 @@ struct DocumentView: View {
         ZStack {
             switch session.phase {
             case .ready: CanvasView(model: model).ignoresSafeArea()
-            case .opening: ProgressView("Opening…").controlSize(.large)
+            case .opening: OpeningView()
             case .locked: ContentUnavailableView("This document is locked", systemImage: "lock.fill", description: Text("Enter its password to open it."))
             case .failed(let message):
                 ContentUnavailableView {
@@ -93,6 +93,17 @@ struct Banner<Actions: View>: View {
         }
         .font(.callout).padding(.horizontal, 14).padding(.vertical, 9)
         .glassEffect(.regular, in: .rect(cornerRadius: 14)).padding(.horizontal, 20)
+    }
+}
+
+/// The first time, opening waits for an answer to a question macOS asks, which may be behind other windows.
+private struct OpeningView: View {
+    @State private var isSlow = false
+    var body: some View {
+        VStack(spacing: 14) {
+            ProgressView("Opening…").controlSize(.large)
+            Text("The first time, macOS asks whether Pages Tools may control Pages. Your document can’t be shown without it.").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(width: 340).opacity(isSlow ? 1 : 0)
+        }.task { try? await Task.sleep(for: .seconds(4)); isSlow = true }
     }
 }
 

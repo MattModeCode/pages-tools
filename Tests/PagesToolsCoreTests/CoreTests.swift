@@ -354,3 +354,46 @@ func samplePDF(pages: Int, size: CGSize = CGSize(width: 612, height: 792), text:
         #expect(abs(Double(wide.pixelsWide) / Double(wide.pixelsHigh) - 2) < 0.02)
     }
 }
+
+@Suite struct PackageTests {
+    /// Pages can also save a document as a folder, with its index in a zip inside it.
+    @Test func folderDocumentsReadLikeFiles() throws {
+        let flat = try ZipArchive(fixture("inline.pages")), folder = try temporaryFolder().appending(path: "Folder.pages")
+        var index = ZipArchive()
+        for name in flat.names {
+            if name.hasPrefix("Index/") { index[name] = flat[name]; continue }
+            let file = folder.appending(path: name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try #require(flat[name]).write(to: file)
+        }
+        #expect(!index.names.isEmpty)
+        try index.data().write(to: folder.appending(path: "Index.zip"))
+        let read = try ZipArchive(PagesPackage.data(at: folder))
+        #expect(Set(read.names) == Set(flat.names) && flat.names.allSatisfy { read[$0] == flat[$0] })
+        #expect(throws: (any Error).self) { try PagesPackage.data(at: folder.appending(path: "missing.pages")) }
+    }
+}
+
+@Suite struct NamingRuleTests {
+    let files = ["Export-NC-CP-20220329", "Export-NC-JP-20220405", "Export-MC-JC-20230222"]
+
+    @Test func startsWithTheDate() {
+        var rule = NamingRule(name: "", pattern: FilenamePattern(sample: files[0], batch: files), keys: [])
+        rule.suggestKeys()
+        #expect(rule.keys.map(\.field) == [.date])
+        #expect(rule.sort(files.reversed()) { $0 }.map(\.item) == files)
+    }
+
+    /// Splitting an earlier part must not leave a sort key on the wrong stretch of the name.
+    @Test func sortKeysFollowTheirPart() {
+        var rule = NamingRule(name: "", pattern: FilenamePattern(sample: files[0], batch: files), keys: [])
+        let part = rule.pattern.parts.firstIndex { $0.text == "CP" }!
+        rule.keys = [SortKey(field: .part(part), ascending: false)]
+        rule.assign(.text, to: 0..<3)
+        guard case .part(let now)? = rule.keys.first?.field else { Issue.record("The key was lost"); return }
+        #expect(rule.pattern.parts[now].text == "CP" && rule.keys[0].ascending == false && now != part)
+        // Marking that part as ignored removes its key, and a sensible one takes over.
+        rule.assign(.ignore, to: 10..<12)
+        #expect(rule.keys.map(\.field) == [.date])
+    }
+}

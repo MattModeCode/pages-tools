@@ -59,6 +59,11 @@ struct PagesTests {
         try await s.move(icon, to: CGRect(x: 60, y: 30, width: 96, height: 118))
         let moved = try #require(s.icons.first { $0.role == .file(a.id) })
         #expect(abs(moved.frame.minX - 60) < 1.5 && abs(moved.frame.minY - 30) < 1.5 && abs(moved.frame.width - 96) < 1)
+        try await undoable(s) { try await s.move(moved, toPage: 3, centre: CGPoint(x: 200, y: 400)) }
+        let across = try #require(s.icons.first { $0.role == .file(a.id) })
+        #expect(across.page == 3 && abs(across.frame.midX - 200) < 1.5 && abs(across.frame.midY - 400) < 1.5 && abs(across.frame.width - 96) < 1 && s.icons.count == 2)
+        s.undoManager = undo; undo.undo(); await s.settleChanges(); s.undoManager = nil
+        #expect(s.icons.first { $0.role == .file(a.id) }?.page == 0)
         var renamed = a; renamed.label = "CV"
         try await s.update(renamed, name: "Rename")
         #expect(s.icons.contains { $0.role == .file(a.id) && $0.name == "CV" && abs($0.frame.width - 96) < 1 })
