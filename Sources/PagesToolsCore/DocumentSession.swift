@@ -493,6 +493,17 @@ public final class DocumentSession {
         }
     }
 
+    /// Moves an icon to another page. Pages can't do that by script, so it is added there and removed here.
+    public func move(_ image: PlacedImage, toPage page: Int, centre: CGPoint) async throws {
+        guard case .file(let id) = image.role, let file = file(id) else { return }
+        try await change("Move Icon") { [self] in
+            let size = pageSize(page), width = image.frame.width, height = image.frame.height
+            let origin = CGPoint(x: min(max(0, centre.x - width / 2), size.width - width), y: min(max(0, size.height - centre.y - height / 2), size.height - height))
+            try await bridge.deleteImage(page: image.page, index: image.index)
+            try await bridge.addImage(artwork(for: file, aspect: height > 0 ? width / height : nil), page: page, frame: CGRect(origin: origin, size: image.frame.size), description: file.description)
+        }
+    }
+
     public func remove(_ image: PlacedImage) async throws {
         if case .importedPage(let id) = image.role { return try await removeImportedPages([id]) }
         try await change("Delete") { [self] in try await bridge.deleteImage(page: image.page, index: image.index) }

@@ -1,0 +1,101 @@
+import AppKit
+import PagesToolsCore
+
+/// Opens Pages documents as new projects, so the original file is never written to.
+@MainActor final class DocumentController: NSDocumentController {
+    static let pagesTypes = ["com.apple.iwork.pages.sffpages", "com.apple.iwork.pages.pages"]
+    private static let cleanedUp = Task { await DocumentSession.removeLeftovers() }
+
+    override init() { super.init(); _ = Self.cleanedUp }
+    required init?(coder: NSCoder) { super.init(coder: coder) }
+
+    /// Working copies from a crash are cleared before a new one is made, so the two can't be mixed up.
+    static func ready() async { await cleanedUp.value }
+
+    override func openDocument(withContentsOf url: URL, display: Bool, completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void) {
+        guard url.pathExtension.lowercased() == "pages" else { return super.openDocument(withContentsOf: url, display: display, completionHandler: completionHandler) }
+        do {
+            var data = Data(), problem: NSError?, failure: Error?
+            // Coordination also brings the file down from iCloud if it isn't on this Mac yet.
+            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &problem) { url in
+                do { data = try PagesPackage.data(at: url) } catch { failure = error }
+            }
+            if let error = failure ?? problem { throw error }
+            let document = ProjectDocument()
+            document.fileType = ProjectDocument.type
+            try document.load(data, title: url.deletingPathExtension().lastPathComponent, isProject: false)
+            addDocument(document)
+            noteNewRecentDocumentURL(url)
+            if display { document.makeWindowControllers(); document.showWindows() }
+            completionHandler(document, false, nil)
+        } catch { completionHandler(nil, false, error) }
+    }
+}
+
+@MainActor final class ProjectDocument: NSDocument {
+    nonisolated static let type = "app.pagestools.project"
+    private(set) var session: DocumentSession?
+    private(set) var model: EditorModel?
+
+    nonisolated override class var autosavesInPlace: Bool { true }
+    nonisolated override class var readableTypes: [String] { [type] }
+    nonisolated override class func isNativeType(_ type: String) -> Bool { type == Self.type }
+    override var isEntireFileLoaded: Bool { true }
+
+    nonisolated override func read(from data: Data, ofType typeName: String) throws {
+        try MainActor.assumeIsolated { try load(data, title: fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled", isProject: true) }
+    }
+
+    func load(_ data: Data, title: String, isProject: Bool) throws {
+        let session = try DocumentSession(data: data, title: title, isProject: isProject), old = self.session
+        session.undoManager = undoManager
+        session.onChange = { [weak self] in self?.updateChangeCount(.changeDone) }
+        self.session = session
+        if let model { model.session = session } else { model = EditorModel(session: session) }
+        model?.document = self
+        if fileURL == nil { displayName = title }
+        Task {
+            await old?.close()
+            await DocumentController.ready()
+            await session.start()
+            if fileURL == nil, let title = session.state.title { displayName = title }
+        }
+    }
+
+    override func makeWindowControllers() { if let model { addWindowController(EditorWindowController(model: model)) } }
+
+    nonisolated override func data(ofType typeName: String) throws -> Data {
+        try MainActor.assumeIsolated {
+            guard let session, session.phase == .ready else { throw CocoaError(.fileWriteUnknown) }
+            return try session.projectData()
+        }
+    }
+
+    override func save(to url: URL, ofType typeName: String, for operation: NSDocument.SaveOperationType, completionHandler: @escaping (Error?) -> Void) {
+        Task {
+            // An automatic save shouldn't interrupt typing.
+            if operation == .saveOperation || operation == .saveAsOperation || operation == .saveToOperation { await model?.finishEditing() }
+            await session?.settleChanges()
+            super.save(to: url, ofType: typeName, for: operation, completionHandler: completionHandler)
+        }
+    }
+
+    override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        Task {
+            await model?.finishEditing()
+            super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+        }
+    }
+
+    override func close() {
+        super.close()
+        if let session { Task { await session.close() } }
+    }
+
+    /// Saves what hasn't been saved and removes the working copy.
+    func finish() async {
+        await model?.finishEditing()
+        if hasUnautosavedChanges, session?.phase == .ready { await withCheckedContinuation { done in autosave(withImplicitCancellability: false) { _ in done.resume() } } }
+        await session?.close()
+    }
+}

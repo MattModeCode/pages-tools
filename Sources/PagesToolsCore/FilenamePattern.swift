@@ -193,6 +193,31 @@ public struct NamingRule: Codable, Equatable, Identifiable {
     public var keys: [SortKey]
     public init(name: String, pattern: FilenamePattern, keys: [SortKey]) { self.name = name; self.pattern = pattern; self.keys = keys }
 
+    /// Sorts by date if there is one, and otherwise by the first part that varies.
+    public mutating func suggestKeys() {
+        if pattern.parts.contains(where: { $0.role.isDate }) { keys = [SortKey(field: .date)] }
+        else if let i = pattern.parts.firstIndex(where: { $0.role == .number }) ?? pattern.parts.firstIndex(where: { $0.role == .text }) { keys = [SortKey(field: .part(i))] }
+    }
+
+    /// Changes the pattern, and keeps the sort keys on the same stretches of the name.
+    public mutating func assign(_ role: FilenamePattern.Role, to range: Range<Int>) {
+        func starts() -> [Int] { pattern.parts.reduce(into: [0]) { $0.append($0.last! + $1.text.count) } }
+        let old = starts()
+        pattern.assign(role, to: range)
+        let new = starts()
+        keys = keys.compactMap { key in
+            var key = key
+            switch key.field {
+            case .date: return pattern.parts.contains { $0.role.isDate } ? key : nil
+            case .part(let i):
+                guard old.indices.contains(i), let j = new.lastIndex(where: { $0 <= old[i] }), pattern.parts.indices.contains(j), [.text, .number].contains(pattern.parts[j].role) else { return nil }
+                key.field = .part(j)
+                return key
+            }
+        }
+        if keys.isEmpty { suggestKeys() }
+    }
+
     public struct Row<Item> { public let item: Item; public let reading: FilenamePattern.Reading? }
 
     /// Sorts the batch. Names that don't fit keep a nil reading and go last, so they can be flagged.
