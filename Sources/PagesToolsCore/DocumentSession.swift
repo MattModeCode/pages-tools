@@ -1021,9 +1021,9 @@ public final class DocumentSession {
         let lines = contentsLines()
         guard !lines.isEmpty else { state.contents = nil; return false }
         if list.showsPageNumbers, list.scale == nil, let scale = contentsScale(lines, list) { list.scale = scale; state.contents = list }
-        else if let extra = lines.map({ rects(of: TextMatch(target: .body, range: $0.range, page: page(ofOffset: $0.range.lowerBound))).dropFirst().reduce(0) { $0 + $1.width } }).max(), extra > 0, list.width > 200 {
-            // A line wrapped, so make them all shorter by what didn't fit.
-            list.width -= extra + 6; state.contents = list
+        else if let fits = lines.compactMap(roomFor).min(), fits > 100, fits < list.width {
+            // shortcut: the list stays this narrow if what's beside it moves away, until it's added again.
+            list.width = fits; state.contents = list
         }
         var ops: [TextOp] = []
         for line in lines.reversed() {
@@ -1038,6 +1038,16 @@ public final class DocumentSession {
         guard !ops.isEmpty else { return false }
         try await bridge.apply(ops, to: .body)
         return true
+    }
+
+    /// How much of a line fits before it wraps or meets an icon. nil if all of it does.
+    private func roomFor(_ line: ContentsLine) -> CGFloat? {
+        guard case .file = line.entry else { return nil }
+        let number = page(ofOffset: line.range.lowerBound), offset = pageStart(number)
+        guard let map = pageText(number) else { return nil }
+        let boxes = line.range.compactMap { map.body[safe: $0 - offset].flatMap { $0 }.flatMap { map.bounds[$0] } }
+        guard let first = boxes.first, let end = zip(boxes, boxes.dropFirst()).first(where: { $1.midX < $0.minX || $1.minX - $0.maxX > 20 })?.0 else { return nil }
+        return end.maxX - first.minX
     }
 
     /// Compares the dots on the page with the same dots measured here.
