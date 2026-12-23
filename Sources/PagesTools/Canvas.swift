@@ -439,6 +439,10 @@ struct CanvasView: NSViewRepresentable {
 
     private final class AccessItem: NSAccessibilityElement {
         var press: () -> Void = {}
+        /// Worked out when asked for, so it is right at any zoom and scroll position.
+        var place: () -> CGRect = { .zero }
+        override func accessibilityFrame() -> NSRect { place() }
+        override func isAccessibilityEnabled() -> Bool { true }
         override func accessibilityPerformPress() -> Bool { press(); return true }
     }
     private var access: [Any]?
@@ -452,7 +456,8 @@ struct CanvasView: NSViewRepresentable {
         func item(_ role: NSAccessibility.Role, _ label: String, _ frame: CGRect, _ press: @escaping () -> Void) -> AccessItem {
             let element = AccessItem()
             element.setAccessibilityRole(role); element.setAccessibilityLabel(label)
-            element.setAccessibilityParent(self); element.setAccessibilityFrameInParentSpace(frame)
+            element.setAccessibilityParent(self)
+            element.place = { [weak self] in self.flatMap { view in view.window?.convertToScreen(view.convert(frame, to: nil)) } ?? .zero }
             element.press = press
             return element
         }
