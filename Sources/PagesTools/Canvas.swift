@@ -148,6 +148,8 @@ struct CanvasView: NSViewRepresentable {
     // MARK: Keyboard
 
     override var acceptsFirstResponder: Bool { true }
+    /// A scroll view passes the focus on to its content, which would leave the keyboard with nothing.
+    override func becomeFirstResponder() -> Bool { true }
 
     override func keyDown(with event: NSEvent) {
         guard let selected = model.selection else {

@@ -7,6 +7,6 @@ let package = Package(
     targets: [
         .target(name: "PagesToolsCore", swiftSettings: [.swiftLanguageMode(.v5)]),
         .executableTarget(name: "PagesTools", dependencies: ["PagesToolsCore"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "PagesToolsCoreTests", dependencies: ["PagesToolsCore"], resources: [.copy("Fixtures")], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "PagesToolsCoreTests", dependencies: ["PagesToolsCore", "PagesTools"], resources: [.copy("Fixtures")], swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )
