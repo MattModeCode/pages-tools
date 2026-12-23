@@ -1,6 +1,6 @@
 # Pages Tools: project plan
 
-Status: version 3, approved and being built.
+Status: version 3, built. Version 1.0 is on the Releases page.
 
 **Changed in this version:** tool 3 (PDF page import) and tool 4 (embedded files in the table of contents).
 
@@ -82,7 +82,7 @@ The original file is embedded unchanged. A format macOS can't read, such as WMA,
 |---|---|---|---|
 | PDF, standard (default) | Jumps to the PDF or image, added at the back of the file, with a link back | Opens the recording as an attachment | PDFs and images: Preview, Acrobat, browsers. Audio: Acrobat |
 | PDF, with attachments | Opens the original file | Opens the recording | Acrobat; reportedly not Preview |
-| Word | Opens the original file | Opens the recording | Word on Windows; reportedly not Word on Mac |
+| Word | Opens the original file | Opens the recording | Word on Windows; not Word on Mac |
 
 A PDF page can't hold a recording the way it holds an image, so audio needs an app that opens attachments. The app says this before exporting a document with audio.
 
@@ -143,8 +143,8 @@ If stage 1 shows that something here can't work, the plan is revised before stag
 
 - **Text editing:** this is now the largest part of the project. Pages lets other apps change text, but speed and formatting in long documents are untested. Fallback: edit text in a side panel instead of directly on the page.
 - **Locked files:** Apple doesn't document the format. Open-source projects have worked it out, but it must be tested with current Pages. Fallback: Pages shows its own password prompt.
-- **Audio on Mac:** recipients who use only Preview or Word on Mac probably can't play embedded recordings.
-- **Word on Mac:** embedded files reportedly show an icon but don't open. If the test confirms this, the app will say so before a Word export.
+- **Audio on Mac:** recipients who use only Preview or Word on Mac can't play embedded recordings. Tested: neither opens embedded files.
+- **Word on Mac:** embedded files show an icon but don't open. Tested in Word 16, so the app says so before a Word export.
 - **Word layout:** Pages does the conversion, so complex layouts may shift.
 - **Page-sized images:** Pages may push text aside to make room for a full-page PDF image. This is tested before tool 3 is built.
 - **Finding icons:** Pages lets other apps read an image's position, size and description. Images that sit inline with text still need testing.
