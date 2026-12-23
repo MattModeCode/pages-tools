@@ -115,6 +115,8 @@ public struct ProjectState: Codable, Equatable {
     public var files: [EmbeddedFile] = []
     public var pages: [ImportedPage] = []
     public var contents: ContentsList?
+    /// What the document was called when it was opened, for projects that haven't been saved yet.
+    public var title: String?
     public init() {}
 }
 

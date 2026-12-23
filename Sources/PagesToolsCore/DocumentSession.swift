@@ -26,6 +26,8 @@ public struct EditableParagraph {
     /// Where the paragraph is now, and how wide it may grow.
     public let frame: CGRect
     public let lineHeight: CGFloat
+    /// The height of the first line's characters, without the space between lines.
+    public let characterHeight: CGFloat
     public let alignment: NSTextAlignment
     /// Where the click landed, in Unicode scalars from the start of the paragraph.
     public let caret: Int
@@ -156,11 +158,15 @@ public final class DocumentSession {
         } catch PagesLock.Failure.wrongPassword { phase = .locked(hint: hint, wrong: true) } catch { fail(error) }
     }
 
+    /// Tries again after something outside the app was put right, such as permission to control Pages.
+    public func retry() async { phase = .opening; await start() }
+
     private func finishOpening() async throws {
-        source = Data()
         try await bridge.open()
         try await refresh()
         try await settle()
+        if state.title == nil { state.title = title }
+        source = Data()
         phase = .ready
     }
 
@@ -417,9 +423,13 @@ public final class DocumentSession {
     public static let iconWidth: CGFloat = 72
     public static var iconSize: CGSize { CGSize(width: iconWidth, height: iconWidth * IconArtwork.size.height / IconArtwork.size.width) }
 
-    /// Adds icons at points measured from the bottom left of each page.
-    public func embed(_ items: [(file: EmbeddedFile, page: Int, centre: CGPoint)]) async throws {
+    /// Adds icons at points measured from the bottom left of each page. `newPages` blank pages are added at the end first.
+    public func embed(_ items: [(file: EmbeddedFile, page: Int, centre: CGPoint)], newPages: Int = 0) async throws {
         try await change(items.count == 1 ? "Embed File" : "Embed Files") { [self] in
+            if newPages > 0 {
+                if snapshot.hasBody { try await bridge.apply(TextEdit.ops(text: body, range: body.count..<body.count, old: [], new: Array(repeating: "\u{0c}", count: newPages), styles: []), to: .body) }
+                else { for _ in 0..<newPages { try await bridge.addPage() } }
+            }
             for item in items {
                 let page = pageSize(item.page), size = Self.iconSize
                 let x = min(max(0, item.centre.x - size.width / 2), page.width - size.width), y = min(max(0, page.height - item.centre.y - size.height / 2), page.height - size.height)
@@ -434,6 +444,13 @@ public final class DocumentSession {
         try await change("Replace with File Icon") { [self] in
             state.files.append(file)
             try await swap(image, to: file)
+            // An entry in the contents list carries over to the new file.
+            guard case .file(let old) = image.role, let i = state.contents?.fileIDs.firstIndex(of: old) else { return }
+            state.contents?.fileIDs[i] = file.id
+            for line in contentsLines() where line.entry == .file(old) {
+                let code = Array(ContentsText.code(.file(file.id)).unicodeScalars)
+                try await bridge.apply(TextEdit.ops(text: body, range: line.range.lowerBound..<line.range.lowerBound + code.count, old: [], new: code, styles: []), to: .body)
+            }
         }
     }
 
@@ -523,6 +540,9 @@ public final class DocumentSession {
             let left = all.map(\.minX).min() ?? 72, right = max(all.map(\.maxX).max() ?? 0, width - left)
             column = left...max(left + 40, right)
         }
+        // Text that belongs to neither, such as a header or a table, can only be changed in Pages.
+        let known = Set(places.compactMap { $0 })
+        if map.bounds.contains(where: { !known.contains($0.key) && $0.value.contains(point) }) { return nil }
         // The nearest character: first by line, then along it.
         var best: (index: Int, distance: CGFloat, after: Bool)?
         for (i, place) in places.enumerated() {
@@ -556,7 +576,7 @@ public final class DocumentSession {
         }
         let left = alignment == .left ? frame.minX : column.lowerBound, right = lines.count > 1 && alignment == .left ? max(frame.maxX, column.upperBound) : column.upperBound
         return EditableParagraph(target: target, range: range, page: number, text: TextEdit.string(Array(text[range])), styles: styles,
-                                 frame: CGRect(x: left, y: frame.minY, width: max(40, right - left), height: frame.height), lineHeight: lineHeight, alignment: alignment,
+                                 frame: CGRect(x: left, y: frame.minY, width: max(40, right - left), height: frame.height), lineHeight: lineHeight, characterHeight: lines.first?.height ?? lineHeight, alignment: alignment,
                                  caret: min(max(0, index - range.lowerBound), range.count))
     }
 
@@ -665,11 +685,16 @@ public final class DocumentSession {
         return url
     }
 
+    public struct NewPage {
+        public var source: String, sourceName: String, index: Int, placement: PagePlacement
+        public init(source: String, sourceName: String, index: Int, placement: PagePlacement) { self.source = source; self.sourceName = sourceName; self.index = index; self.placement = placement }
+    }
+
     /// Adds PDF pages as pages of the document, after page `after` (-1 puts them first).
-    public func importPages(_ pages: [(index: Int, placement: PagePlacement)], source: String, name: String, after: Int) async throws {
+    public func importPages(_ pages: [NewPage], after: Int) async throws {
         guard !pages.isEmpty else { return }
         try await change("Import PDF Pages") { [self] in
-            let new = pages.map { ImportedPage(id: EmbeddedFile.newID(), source: source, sourceName: name, index: $0.index, placement: $0.placement) }
+            let new = pages.map { ImportedPage(id: EmbeddedFile.newID(), source: $0.source, sourceName: $0.sourceName, index: $0.index, placement: $0.placement) }
             state.pages += new
             if snapshot.hasBody {
                 let codes = new.map { ContentsText.code(.page($0.id)) }

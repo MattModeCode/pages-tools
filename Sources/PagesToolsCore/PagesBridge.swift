@@ -71,6 +71,9 @@ final class PagesBridge {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = ["-"] + arguments
         process.standardInput = input; process.standardOutput = output; process.standardError = errors
+        // waitUntilExit() can miss the end of a process when it runs away from the main thread.
+        let (ended, end) = AsyncStream<Void>.makeStream()
+        process.terminationHandler = { _ in end.finish() }
         try process.run()
         input.fileHandleForWriting.write(Data(source.utf8))
         try? input.fileHandleForWriting.close()
@@ -81,7 +84,7 @@ final class PagesBridge {
         async let err = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }.value
         var text = String(decoding: await out, as: UTF8.self)
         let message = String(decoding: await err, as: UTF8.self)
-        await Task.detached { process.waitUntilExit() }.value
+        for await _ in ended {}
         watchdog.cancel()
         guard process.terminationStatus == 0 else {
             if process.terminationReason == .uncaughtSignal || message.contains("(-1712)") { throw PagesError.timedOut }

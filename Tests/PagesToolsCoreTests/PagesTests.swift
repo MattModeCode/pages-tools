@@ -157,7 +157,7 @@ struct PagesTests {
         let (id, source) = try s.addSource(pdf("Slides.pdf", pages: 3))
         #expect(source.pageCount == 3)
         let last = min(after, before - 1)
-        try await undoable(s) { try await s.importPages((0..<3).map { ($0, PagePlacement()) }, source: id, name: "Slides.pdf", after: last) }
+        try await undoable(s) { try await s.importPages((0..<3).map { .init(source: id, sourceName: "Slides.pdf", index: $0, placement: PagePlacement()) }, after: last) }
         #expect(s.pageCount == before + 3, "after \(after)")
         for i in 0..<3 { #expect(text(s, last + 1 + i).contains("Slides.pdf page \(i + 1)"), "after \(after): page \(last + 1 + i)") }
         if after >= 0 { #expect(text(s, 0) == first) }
@@ -206,8 +206,21 @@ struct PagesTests {
         #expect(text(s, 0).contains("Zeta") && !text(s, 0).contains("Alpha.pdf"))
         try await s.remove(try #require(s.icons.first { $0.role == .file(b.id) }))
         #expect(!text(s, 0).contains("Beta") && s.state.contents?.fileIDs == [a.id, c.id])
+        let d = try await s.add(pdf("Delta.pdf"))
+        try await s.replace(try #require(s.icons.first { $0.role == .file(c.id) }), with: d)
+        #expect(!text(s, 0).contains("Gamma") && text(s, 0).contains("Delta.pdf") && s.state.contents?.fileIDs == [a.id, d.id])
         try await s.removeContents()
         #expect(!text(s, 0).contains("Embedded files") && !text(s, 0).contains("Zeta") && text(s, 0).contains("Long document"))
+        await s.close()
+    }
+
+    @Test func iconsOnNewPages() async throws {
+        let s = try await session("long.pages"), before = s.pageCount
+        try await s.embed([(try await s.add(pdf("A.pdf")), before, CGPoint(x: 100, y: 600)), (try await s.add(pdf("B.pdf")), before + 1, CGPoint(x: 100, y: 600))], newPages: 2)
+        #expect(s.pageCount == before + 2 && s.icons.map(\.page) == [before, before + 1])
+        // The header isn't body text, so it can't be edited here.
+        let page = try #require(s.pdf?.page(at: 0)), box = try #require(PageMap.characters(on: page).bounds[(page.string! as NSString).range(of: "Header text").location])
+        #expect(try await s.paragraph(at: CGPoint(x: box.midX, y: box.midY), page: 0) == nil)
         await s.close()
     }
 
@@ -236,9 +249,9 @@ struct PagesTests {
         try await s.replace(s.find("shape"), with: "Form"); #expect(text(s, 0).contains("Form text"))
         try await s.embed([(try await s.add(pdf("In layout.pdf")), 0, CGPoint(x: 400, y: 200))])
         let (id, _) = try s.addSource(pdf("Slides.pdf", pages: 2))
-        try await s.importPages([(0, PagePlacement()), (1, PagePlacement())], source: id, name: "Slides.pdf", after: 0)
+        try await s.importPages((0..<2).map { .init(source: id, sourceName: "Slides.pdf", index: $0, placement: PagePlacement()) }, after: 0)
         #expect(s.pageCount == 3 && text(s, 1).contains("Slides.pdf page 1") && text(s, 2).contains("Slides.pdf page 2"))
-        try await s.importPages([(1, PagePlacement())], source: id, name: "Slides.pdf", after: -1)
+        try await s.importPages([.init(source: id, sourceName: "Slides.pdf", index: 1, placement: PagePlacement())], after: -1)
         #expect(s.pageCount == 4 && text(s, 0).contains("Slides.pdf page 2") && text(s, 1).contains("Changed box line"))
         await #expect(throws: PagesError.self) { try await s.setContents(ContentsList(fileIDs: s.usedFiles.map(\.id)), at: .startOfPage(0)) }
         try await s.removeImportedPages(Set(s.state.pages.map(\.id)))
