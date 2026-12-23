@@ -42,7 +42,7 @@ struct LengthField: View {
     var body: some View {
         HStack(spacing: 4) {
             Text(title).foregroundStyle(.secondary).frame(minWidth: 40, alignment: .leading)
-            TextField(title, value: $draft, format: .number.precision(.fractionLength(0...2))).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).labelsHidden().focused($isFocused).onSubmit(apply)
+            TextField(title, value: $draft, format: .number.precision(.fractionLength(0...2))).accessibilityLabel(title).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).labelsHidden().focused($isFocused).onSubmit(apply)
             Text(Length.unit).foregroundStyle(.secondary).font(.caption)
             Stepper(title, value: Binding(get: { points / Length.points }, set: { points = min(max($0 * Length.points, range.lowerBound), range.upperBound) }), step: Length.step).labelsHidden()
         }
@@ -108,7 +108,7 @@ private struct SizeField: View {
     @State private var draft = 11.0
     var body: some View {
         HStack(spacing: 2) {
-            TextField("Size", value: $draft, format: .number.precision(.fractionLength(0...1))).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 46).onSubmit { if draft >= 1, draft <= 400 { change(draft) } else { draft = size } }
+            TextField("Size", value: $draft, format: .number.precision(.fractionLength(0...1))).accessibilityLabel("Size").textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 46).onSubmit { if draft >= 1, draft <= 400 { change(draft) } else { draft = size } }
             Text("pt").font(.caption).foregroundStyle(.secondary)
             Stepper("Size", value: Binding(get: { size }, set: { change(min(max($0, 1), 400)) })).labelsHidden()
         }.onChange(of: size, initial: true) { draft = size }
@@ -144,7 +144,7 @@ private struct IconFormat: View {
             }
             Divider().padding(.bottom, 14)
             Section(title: "Label") {
-                TextField("Label", text: $label, axis: .vertical).lineLimit(1...3).textFieldStyle(.roundedBorder).labelsHidden().focused($isNaming).onSubmit(rename)
+                TextField("Label", text: $label, axis: .vertical).accessibilityLabel("Label").lineLimit(1...3).textFieldStyle(.roundedBorder).labelsHidden().focused($isNaming).onSubmit(rename)
                 Toggle(file.kind == .audio ? "Show length" : "Show thumbnail", isOn: Binding(get: { file.showsThumbnail }, set: { on in model.update(file, "Thumbnail") { $0.showsThumbnail = on } })).disabled(file.kind == .audio || model.session.preview(of: file) == nil).opacity(file.kind == .audio ? 0 : 1)
             }
         } else { ArrangeFields(model: model, image: image) }

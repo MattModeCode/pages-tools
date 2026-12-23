@@ -48,7 +48,7 @@ struct OrderedInsertSheet: View {
                 HStack(spacing: 16) {
                     Picker("Place on", selection: $onNewPages) { Text("Page").tag(false); Text("New pages at the end").tag(true) }.fixedSize()
                     if !onNewPages {
-                        HStack(spacing: 4) { TextField("Page", value: $page, format: .number).labelsHidden().frame(width: 44).multilineTextAlignment(.trailing); Stepper("Page", value: $page, in: 1...max(1, model.session.pageCount)).labelsHidden() }
+                        HStack(spacing: 4) { TextField("Page", value: $page, format: .number).accessibilityLabel("Page").labelsHidden().frame(width: 44).multilineTextAlignment(.trailing); Stepper("Page", value: $page, in: 1...max(1, model.session.pageCount)).labelsHidden() }
                     }
                     Stepper("Icons per row: \(columns)", value: $columns, in: 1...6)
                     Spacer()
@@ -59,7 +59,7 @@ struct OrderedInsertSheet: View {
         .dropDestination(for: URL.self) { new, _ in add(new); return true } isTargeted: { isTargeted = $0 }
         .onAppear { page = model.page + 1; if !urls.isEmpty { add([]) ; learn() } }
         .alert("Save Pattern", isPresented: $isNaming) {
-            TextField("Name", text: $ruleName)
+            TextField("Name", text: $ruleName).accessibilityLabel("Name")
             Button("Save") { var new = rule; new.id = UUID(); new.name = ruleName.isEmpty ? rule.pattern.sample : ruleName; saved.append(new); SavedRules.store(saved) }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Saved patterns can be used again with other files.") }

@@ -4,7 +4,7 @@ import PagesToolsCore
 /// Opens Pages documents as new projects, so the original file is never written to.
 @MainActor final class DocumentController: NSDocumentController {
     static let pagesTypes = ["com.apple.iwork.pages.sffpages", "com.apple.iwork.pages.pages"]
-    private static let cleanedUp = Task { await DocumentSession.removeLeftovers() }
+    private static let cleanedUp = DocumentSession.removeLeftovers()
 
     override init() { super.init(); _ = Self.cleanedUp }
     required init?(coder: NSCoder) { super.init(coder: coder) }
@@ -43,23 +43,36 @@ import PagesToolsCore
     override var isEntireFileLoaded: Bool { true }
 
     nonisolated override func read(from data: Data, ofType typeName: String) throws {
-        try MainActor.assumeIsolated { try load(data, title: fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled", isProject: true) }
+        try MainActor.assumeIsolated { try load(data, title: fileURL?.deletingPathExtension().lastPathComponent, isProject: true) }
     }
 
-    func load(_ data: Data, title: String, isProject: Bool) throws {
+    func load(_ data: Data, title: String?, isProject: Bool) throws {
         let session = try DocumentSession(data: data, title: title, isProject: isProject), old = self.session
         session.undoManager = undoManager
         session.onChange = { [weak self] in self?.updateChangeCount(.changeDone) }
+        session.onOpen = { [weak self, unowned session] in if self?.fileURL == nil { self?.displayName = session.title } }
         self.session = session
         if let model { model.session = session } else { model = EditorModel(session: session) }
         model?.document = self
-        if fileURL == nil { displayName = title }
+        if fileURL == nil { displayName = session.title }
         Task {
             await old?.close()
             await DocumentController.ready()
             await session.start()
-            if fileURL == nil, let title = session.state.title { displayName = title }
         }
+    }
+
+    nonisolated override var fileURL: URL? {
+        didSet {
+            guard let name = fileURL?.deletingPathExtension().lastPathComponent else { return }
+            Task { @MainActor in session?.givenTitle = name }
+        }
+    }
+
+    override func duplicate() throws -> NSDocument {
+        let copy = try super.duplicate()
+        if let copy = copy as? ProjectDocument, let session { copy.session?.givenTitle = session.title + " copy"; copy.displayName = session.title + " copy" }
+        return copy
     }
 
     override func makeWindowControllers() { if let model { addWindowController(EditorWindowController(model: model)) } }

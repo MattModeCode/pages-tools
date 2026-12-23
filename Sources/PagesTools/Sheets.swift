@@ -41,7 +41,7 @@ private struct NewPassword: View {
     @Binding var password: String
     @Binding var again: String
     var body: some View {
-        SecureField("Password", text: $password); SecureField("Verify", text: $again)
+        SecureField("Password", text: $password).accessibilityLabel("Password"); SecureField("Verify", text: $again).accessibilityLabel("Verify")
         if !again.isEmpty, password != again { Text("The passwords don’t match.").font(.callout).foregroundStyle(.red) }
     }
 }
@@ -104,7 +104,7 @@ struct SetPasswordSheet: View {
         SheetFrame(title: model.session.hasPassword ? "Change Password" : "Set a Password", action: "Set Password", isReady: !password.isEmpty && password == again, cancel: { model.sheet = nil }, confirm: { apply(password) }) {
             Text("This password protects the saved project. It can’t be recovered if you forget it.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             NewPassword(password: $password, again: $again)
-            TextField("Hint (recommended)", text: $hint)
+            TextField("Hint (recommended)", text: $hint).accessibilityLabel("Hint (recommended)")
         } extra: {
             if model.session.hasPassword { Button("Remove Password", role: .destructive) { apply(nil) } }
         }.frame(width: 420)
@@ -174,11 +174,11 @@ struct ContentsSheet: View {
                 }.frame(height: min(220, CGFloat(files.count) * 28 + 24)).clipShape(.rect(cornerRadius: 10))
             }
             Form {
-                TextField("Heading", text: $heading, prompt: Text("No heading"))
+                TextField("Heading", text: $heading, prompt: Text("No heading")).accessibilityLabel("Heading")
                 Toggle("Show page numbers", isOn: $showsPages)
                 HStack {
                     Picker("Place at", selection: $isAtStart) { Text("End of page").tag(false); Text("Start of page").tag(true) }.fixedSize()
-                    TextField("Page", value: $page, format: .number).labelsHidden().frame(width: 44).multilineTextAlignment(.trailing)
+                    TextField("Page", value: $page, format: .number).accessibilityLabel("Page").labelsHidden().frame(width: 44).multilineTextAlignment(.trailing)
                     Stepper("Page", value: $page, in: 1...max(1, model.session.pageCount)).labelsHidden()
                 }
             }

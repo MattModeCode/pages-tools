@@ -131,7 +131,7 @@ struct PasswordForm: View {
             Image(systemName: "lock.fill").font(.system(size: 34)).foregroundStyle(.tint).padding(.top, 4).accessibilityHidden(true)
             Text(title).font(.headline).multilineTextAlignment(.center)
             Text(wrong ? "That password is incorrect. Try again." : "Enter the password to open it.").foregroundStyle(wrong ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).font(.callout)
-            SecureField("Password", text: $password).focused($isFocused).onSubmit(submit)
+            SecureField("Password", text: $password).accessibilityLabel("Password").focused($isFocused).onSubmit(submit)
             if let hint, !hint.isEmpty { Text("Hint: \(hint)").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
             HStack {
                 Button("Cancel", role: .cancel) { done(nil) }.keyboardShortcut(.cancelAction).frame(maxWidth: .infinity)
@@ -154,7 +154,7 @@ struct FindBar: View {
                 Menu("Find Options", systemImage: "magnifyingglass") {
                     Toggle("Match Case", isOn: $model.matchesCase); Toggle("Replace", isOn: $model.isReplacing)
                 }.labelStyle(.iconOnly).menuStyle(.borderlessButton).fixedSize()
-                TextField("Find", text: $model.query).textFieldStyle(.plain).focused($isFocused).onSubmit { model.step(1) }
+                TextField("Find", text: $model.query).accessibilityLabel("Find").textFieldStyle(.plain).focused($isFocused).onSubmit { model.step(1) }
                 Text(model.query.isEmpty ? "" : model.matches.isEmpty ? "Not found" : "\(model.matchIndex + 1) of \(model.matches.count)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 ControlGroup {
                     Button("Previous", systemImage: "chevron.left") { model.step(-1) }
@@ -165,7 +165,7 @@ struct FindBar: View {
             if model.isReplacing {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
-                    TextField("Replace with", text: $model.replacement).textFieldStyle(.plain)
+                    TextField("Replace with", text: $model.replacement).accessibilityLabel("Replace with").textFieldStyle(.plain)
                     Button("Replace All") { model.replaceMatches(all: true) }
                     Button("Replace") { model.replaceMatches(all: false) }
                 }.disabled(model.matches.isEmpty)

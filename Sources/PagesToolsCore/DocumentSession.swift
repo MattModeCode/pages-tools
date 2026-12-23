@@ -66,7 +66,11 @@ public final class DocumentSession {
     public private(set) var hasPassword = false
     public var problem: String?
 
-    public let title: String
+    /// The name to go by. Without one, it is the name the project was last opened with.
+    public var givenTitle: String?
+    public var title: String { givenTitle ?? state.title ?? "Untitled" }
+    /// Called once the document can be shown.
+    @ObservationIgnored public var onOpen: (() -> Void)?
     @ObservationIgnored public weak var undoManager: UndoManager?
     @ObservationIgnored public var onChange: (() -> Void)?
     @ObservationIgnored let folder: URL
@@ -85,33 +89,35 @@ public final class DocumentSession {
     public static let workRoot = FileManager.default.temporaryDirectory.appending(path: "PagesTools", directoryHint: .isDirectory)
 
     /// `data` is a Pages document or a Pages Tools project.
-    public init(data: Data, title: String, isProject: Bool) throws {
+    public init(data: Data, title: String?, isProject: Bool) throws {
         _ = Self.officeFonts
-        self.title = title
+        givenTitle = title
         self.isProject = isProject
         source = data
         folder = Self.workRoot.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         // Unlocked copies live here, so nobody else on this Mac may look inside.
         try FileManager.default.createDirectory(at: folder.appending(path: "files"), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: Self.workRoot.path)
-        let safe = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let safe = (title ?? "Untitled").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         document = folder.appending(path: "\(String(safe.prefix(120))) – Pages Tools.pages")
         bridge = PagesBridge(file: document)
     }
 
-    /// Removes working copies left by a crash. Call before opening anything.
-    public static func removeLeftovers() async {
-        guard let old = try? FileManager.default.contentsOfDirectory(at: workRoot, includingPropertiesForKeys: nil), !old.isEmpty else { return }
-        if NSRunningApplication.runningApplications(withBundleIdentifier: PagesBridge.appID ?? "").isEmpty == false {
-            _ = try? await PagesBridge.run("""
-                repeat with d in (get documents)
-                    try
-                        if (POSIX path of ((file of d) as alias)) starts with (item 1 of argv) then close d saving no
-                    end try
-                end repeat
-                """, [PagesBridge.realPath(workRoot)], seconds: 20)
+    /// Removes working copies left by a crash. Call before opening anything: what is there now is what goes.
+    public static func removeLeftovers() -> Task<Void, Never> {
+        guard let old = try? FileManager.default.contentsOfDirectory(at: workRoot, includingPropertiesForKeys: nil), !old.isEmpty else { return Task {} }
+        return Task {
+            if NSRunningApplication.runningApplications(withBundleIdentifier: PagesBridge.appID ?? "").isEmpty == false {
+                _ = try? await PagesBridge.run("""
+                    repeat with d in (get documents)
+                        try
+                            if (POSIX path of ((file of d) as alias)) starts with (item 1 of argv) then close d saving no
+                        end try
+                    end repeat
+                    """, [PagesBridge.realPath(workRoot)], seconds: 20)
+            }
+            for url in old { try? FileManager.default.removeItem(at: url) }
         }
-        for url in old { try? FileManager.default.removeItem(at: url) }
     }
 
     /// Pages can use the fonts inside Microsoft's apps. Text edited here should look the same.
@@ -175,9 +181,10 @@ public final class DocumentSession {
         try await bridge.open()
         try await refresh()
         try await settle()
-        if state.title == nil { state.title = title }
+        state.title = title
         source = Data()
         phase = .ready
+        onOpen?()
     }
 
     private func fail(_ error: Error) { phase = .failed(error.localizedDescription) }
