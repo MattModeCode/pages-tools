@@ -1,6 +1,6 @@
 # Pages Tools: project plan
 
-Status: version 3, approved and being built.
+Status: version 3, built. Version 1.0 is on the Releases page.
 
 **Changed in this version:** tool 3 (PDF page import) and tool 4 (embedded files in the table of contents).
 

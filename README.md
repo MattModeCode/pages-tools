@@ -32,7 +32,7 @@ To make a disk image that opens on other Macs without a warning, set `SIGN_ID` t
 
 ```sh
 swift test              # unit tests
-PAGES=1 swift test      # also drives the real Pages app, about 3 minutes
+PAGES=1 swift test      # also drives the real Pages app, about 5 minutes
 ```
 
 ## How it works
