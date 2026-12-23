@@ -52,7 +52,7 @@ struct DocumentView: View {
                 }.id(wrong)
             }
         }
-        .sheet(item: $model.sheet) { sheet in
+        .sheet(item: $model.sheet, onDismiss: { let next = model.afterSheet; model.afterSheet = nil; next?() }) { sheet in
             Group {
                 switch sheet {
                 case .export: ExportSheet(model: model)

@@ -152,16 +152,19 @@ import UniformTypeIdentifiers
 
     /// The sheet makes way for the save panel, and the window shows the progress, like in Pages.
     func export(_ format: DocumentSession.ExportFormat, password: String?) {
+        // A panel that opens while the sheet is still closing is closed with it.
+        afterSheet = { [self] in saveExport(format, password: password) }
         sheet = nil
+    }
+    @ObservationIgnored var afterSheet: (() -> Void)?
+
+    private func saveExport(_ format: DocumentSession.ExportFormat, password: String?) {
         let panel = NSSavePanel(), session = session
         panel.nameFieldStringValue = (document?.displayName ?? session.title).replacingOccurrences(of: ".pagestools", with: "") + "." + format.fileExtension
         panel.allowedContentTypes = [UTType(filenameExtension: format.fileExtension)!]
         let finish = { (answer: NSApplication.ModalResponse) in
             guard answer == .OK, let url = panel.url else { return }
-            self.attempt {
-                try await session.export(format, password: password).write(to: url, options: .atomic)
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            }
+            self.attempt { try await session.export(format, password: password).write(to: url, options: .atomic) }
         }
         if let window = controller?.window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
     }
