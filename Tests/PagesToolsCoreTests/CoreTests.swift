@@ -77,6 +77,31 @@ func samplePDF(pages: Int, size: CGSize = CGSize(width: 612, height: 792), text:
 }
 
 @Suite struct IWATests {
+    @Test func findsFloatingObjects() throws {
+        let boxes = try IWA.floating(in: ZipArchive(fixture("layout.pages")))
+        #expect(boxes == [.init(page: 0, isImage: false, frame: CGRect(x: 80, y: 100, width: 300, height: 120), text: "First box line one\nSecond line of the box"),
+                          .init(page: 0, isImage: false, frame: CGRect(x: 100, y: 400, width: 200, height: 80), text: "Shape text")])
+        // The only picture in this one is in a line of text.
+        #expect(try IWA.floating(in: ZipArchive(fixture("inline.pages"))).isEmpty)
+    }
+    @MainActor @Test func textRunsAroundObjects() {
+        // Lines 14 points apart from y = 200 down to 60, 0 to 300 wide, with characters every 10 points where `free` says so.
+        func page(_ free: (CGFloat, CGFloat) -> Bool) -> [CGRect] {
+            stride(from: 200.0, through: 60, by: -14).flatMap { y in stride(from: 0.0, to: 300, by: 10).filter { free($0, y) }.map { CGRect(x: $0, y: y, width: 9, height: 10) } }
+        }
+        let object = CGRect(x: 100, y: 110, width: 60, height: 50), band: (CGFloat) -> Bool = { $0 > 95 && $0 < 170 }
+        func space(_ free: @escaping (CGFloat, CGFloat) -> Bool) -> CGRect? { DocumentSession.obstacles([object], among: page(free), column: 0...300, lineHeight: 14).first?.space }
+        #expect(space { x, y in !band(y) || x < 80 || x > 175 }.map { $0.minX == 88 && $0.maxX == 172 && $0.minY >= 98 && $0.maxY <= 172 } == true)
+        #expect(space { x, y in !band(y) || x < 80 }.map { $0.minX == 88 && $0.maxX == 300 } == true)
+        #expect(space { _, y in !band(y) }.map { $0.minX == 0 && $0.maxX == 300 } == true)
+        #expect(space { _, _ in true } == nil)
+    }
+    @MainActor @Test func fillsInMissingFrames() {
+        func item(_ page: Int, _ index: Int, _ text: String, _ x: CGFloat) -> PagesSnapshot.Item { .init(page: page, index: index, text: text, fileName: "", frame: CGRect(x: x, y: 0, width: x > 0 ? 10 : 0, height: x > 0 ? 10 : 0)) }
+        func floating(_ page: Int, _ text: String, _ x: CGFloat) -> IWA.Floating { .init(page: page, isImage: true, frame: CGRect(x: x, y: 0, width: 10, height: 10), text: text) }
+        let filled = DocumentSession.fill([item(0, 1, "a", 0), item(0, 2, "a", 50), item(1, 1, "a", 0), item(1, 2, "inline", 0)], from: [floating(0, "a", 50), floating(0, "a", 90), floating(1, "a", 30)])
+        #expect(filled.map(\.frame.minX) == [90, 50, 30, 0])
+    }
     @Test func removesWrapOnlyWhereAsked() throws {
         var zip = try ZipArchive(fixture("wrapped-images.pages"))
         let before = zip.names.filter { $0.hasSuffix(".iwa") }.map { zip[$0]! }

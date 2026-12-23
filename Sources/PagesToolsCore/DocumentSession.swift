@@ -8,6 +8,8 @@ public struct PlacedImage: Identifiable, Equatable {
     public var id: String { "\(page)-\(index)" }
     public var page: Int
     var index: Int
+    /// The description Pages has for it.
+    var text = ""
     public var role: Role
     /// In the page's own coordinates, from the bottom left. Empty when it couldn't be located.
     public var frame: CGRect
@@ -31,6 +33,14 @@ public struct EditableParagraph {
     public let alignment: NSTextAlignment
     /// Where the click landed, in Unicode scalars from the start of the paragraph.
     public let caret: Int
+    /// Objects on the page that the text runs around.
+    public let obstacles: [Obstacle]
+
+    public struct Obstacle: Equatable {
+        public let object: CGRect
+        /// The object and the space around it that has no text.
+        public let space: CGRect
+    }
 }
 
 public struct TextMatch: Equatable { let target: TextTarget; let range: Range<Int>; public let page: Int }
@@ -265,12 +275,14 @@ public final class DocumentSession {
     public func settleChanges() async { await tail?.value }
 
     /// Saves the working copy, exports it, and works out where everything is.
-    private func refresh() async throws {
+    func refresh() async throws {
         let url = folder.appending(path: "preview-\(UUID().uuidString).pdf")
         try await bridge.save()
         async let taken = bridge.snapshot()
         try await bridge.export(to: url, word: false)
-        let snap = try await taken
+        var snap = try await taken
+        let floating = try IWA.floating(in: ZipArchive(Data(contentsOf: document)))
+        snap.images = Self.fill(snap.images, from: floating.filter(\.isImage)); snap.shapes = Self.fill(snap.shapes, from: floating.filter { !$0.isImage })
         let data = try Data(contentsOf: url)
         try? FileManager.default.removeItem(at: url)
         guard let pdf = PDFDocument(data: data) else { throw PagesError.script("Pages couldn’t show the document.") }
@@ -288,6 +300,45 @@ public final class DocumentSession {
         return id.count == 8 && id.allSatisfy(\.isHexDigit) ? id : nil
     }
 
+    /// Gives a frame to the items Pages gave none, which are on pages it hasn't laid out. What is still
+    /// without one is in a line of text.
+    static func fill(_ items: [PagesSnapshot.Item], from floating: [IWA.Floating]) -> [PagesSnapshot.Item] {
+        var items = items
+        for (key, group) in Dictionary(grouping: items.indices, by: { [String(items[$0].page), items[$0].text] }) {
+            var frames = floating.filter { [String($0.page), $0.text] == key }.map(\.frame)
+            for i in group where items[i].frame.width > 0 { if let known = frames.firstIndex(where: { near($0, items[i].frame) }) { frames.remove(at: known) } }
+            for (i, frame) in zip(group.filter { items[$0].frame.width == 0 }, frames) { items[i].frame = frame }
+        }
+        return items
+    }
+    private static func near(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.midX - b.midX) < 4 && abs(a.midY - b.midY) < 4 }
+
+    /// Runs `work` with images that can be found by their description alone. Where a picture's description is
+    /// missing or shared, which one is which can't be known from Pages' list, so each gets its own for a moment.
+    private func named(_ images: [PlacedImage], _ work: ([PlacedImage]) async throws -> Void) async throws {
+        func same(_ a: (page: Int, text: String), _ b: (page: Int, text: String)) -> Bool { a.page == b.page && a.text.caseInsensitiveCompare(b.text) == .orderedSame }
+        let unclear = snapshot.images.filter { item in
+            images.contains { same(($0.page, $0.text), (item.page, item.text)) } && (item.text.isEmpty || snapshot.images.filter { same(($0.page, $0.text), (item.page, item.text)) }.count > 1)
+        }
+        guard !unclear.isEmpty else { return try await work(images) }
+        let marked = unclear.map { (item: $0, mark: EmbeddedFile.newID()) }, url = folder.appending(path: "marked-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        for (item, mark) in marked { try await bridge.describe(page: item.page, index: item.index, mark) }
+        try await bridge.export(to: url, word: false)
+        let figures = PDFDocument(url: url).map(PageMap.figures) ?? []
+        try await work(images.map { image in
+            guard unclear.contains(where: { same(($0.page, $0.text), (image.page, image.text)) }) else { return image }
+            guard let (item, mark) = marked.first(where: { marked in figures.contains { $0.alt == marked.mark && $0.page == image.page && Self.near($0.rect, image.frame) } }) else {
+                throw PagesError.script("Pages Tools couldn’t tell “\(image.name)” apart from another picture on page \(image.page + 1). Give it a description in Pages and try again.")
+            }
+            var image = image
+            image.text = mark
+            if item.text.isEmpty { image.name = item.fileName }
+            return image
+        })
+        for (item, mark) in marked { try await bridge.describe(page: item.page, mark, as: item.text) }
+    }
+
     static func locate(_ snap: PagesSnapshot, in pdf: PDFDocument) -> [PlacedImage] {
         var figures = PageMap.figures(in: pdf)
         func take(_ page: Int, _ fits: (PageMap.Figure) -> Bool) -> CGRect? {
@@ -297,7 +348,7 @@ public final class DocumentSession {
             let height = pdf.page(at: item.page)?.bounds(for: .mediaBox).height ?? 0
             let role: PlacedImage.Role = token("PT", in: item.text).map { .file($0) } ?? token("PP", in: item.text).map { .importedPage($0) } ?? .picture
             let frame = CGRect(x: item.frame.minX, y: height - item.frame.maxY, width: item.frame.width, height: item.frame.height)
-            return PlacedImage(page: item.page, index: item.index, role: role, frame: frame, isInline: item.frame.width == 0,
+            return PlacedImage(page: item.page, index: item.index, text: item.text, role: role, frame: frame, isInline: item.frame.width == 0,
                                name: item.text.isEmpty ? item.fileName : item.text.replacingOccurrences(of: #" ?\[P[TP]-[0-9a-f]{8}\]"#, with: "", options: .regularExpression))
         }
         // Images with a tag or a known position claim their figures first; what is left belongs to inline images, in order.
@@ -305,7 +356,7 @@ public final class DocumentSession {
             if out[i].role != .picture { if let rect = take(item.page, { $0.alt == item.text }) { out[i].frame = rect } }
             else if !out[i].isInline {
                 let frame = out[i].frame
-                _ = take(item.page) { abs($0.rect.midX - frame.midX) < 4 && abs($0.rect.midY - frame.midY) < 4 }
+                _ = take(item.page) { near($0.rect, frame) }
             }
         }
         for i in out.indices where out[i].isInline && out[i].frame.width == 0 { if let rect = take(out[i].page, { _ in true }) { out[i].frame = rect } }
@@ -412,7 +463,7 @@ public final class DocumentSession {
         return data
     }
 
-    private func artwork(for file: EmbeddedFile, aspect: CGFloat? = nil) throws -> URL {
+    func artwork(for file: EmbeddedFile, aspect: CGFloat? = nil) throws -> URL {
         guard let png = IconArtwork.png(for: file, preview: file.showsThumbnail ? preview(of: file) : nil, aspect: aspect) else { throw PagesError.script("The icon couldn’t be drawn.") }
         // Pages remembers images by path, so every version gets its own.
         let url = folder.appending(path: "icon-\(EmbeddedFile.newID()).png")
@@ -443,7 +494,7 @@ public final class DocumentSession {
     public func replace(_ image: PlacedImage, with file: EmbeddedFile) async throws {
         try await change("Replace with File Icon") { [self] in
             state.files.append(file)
-            try await swap(image, to: file)
+            try await named([image]) { try await swap($0[0], to: file) }
             // An entry in the contents list carries over to the new file.
             guard case .file(let old) = image.role, let i = state.contents?.fileIDs.firstIndex(of: old) else { return }
             state.contents?.fileIDs[i] = file.id
@@ -456,32 +507,34 @@ public final class DocumentSession {
 
     private func swap(_ image: PlacedImage, to file: EmbeddedFile) async throws {
         let aspect = image.frame.height > 0 ? image.frame.width / image.frame.height : nil
-        try await bridge.replaceImage(page: image.page, index: image.index, with: artwork(for: file, aspect: aspect), description: file.description)
+        try await bridge.replaceImage(page: image.page, image.text, with: artwork(for: file, aspect: aspect), description: file.description)
     }
 
     /// Gives unmatched icons their files, by name. Returns the files nothing was waiting for.
     public func match(_ urls: [URL]) async throws -> [URL] {
-        var pairs: [(PlacedImage, URL)] = [], waiting = unmatched, left: [URL] = []
-        for url in urls {
-            let name = url.lastPathComponent.lowercased(), stem = url.deletingPathExtension().lastPathComponent.lowercased()
-            if let i = waiting.firstIndex(where: { $0.name.lowercased() == name }) ?? waiting.firstIndex(where: { ($0.name.lowercased() as NSString).deletingPathExtension == stem }) {
-                pairs.append((waiting.remove(at: i), url))
-            } else { left.append(url) }
+        func pair(_ images: [PlacedImage]) -> [(image: PlacedImage, url: URL)] {
+            var waiting = images
+            return urls.compactMap { url in
+                let name = url.lastPathComponent.lowercased(), stem = url.deletingPathExtension().lastPathComponent.lowercased()
+                return (waiting.firstIndex { $0.name.lowercased() == name } ?? waiting.firstIndex { ($0.name.lowercased() as NSString).deletingPathExtension == stem }).map { (waiting.remove(at: $0), url) }
+            }
         }
-        guard !pairs.isEmpty else { return left }
-        var files: [(PlacedImage, EmbeddedFile)] = []
-        for (image, url) in pairs { files.append((image, try await add(url))) }
+        let used = pair(unmatched).map(\.url)
+        guard !used.isEmpty else { return urls }
+        var files: [URL: EmbeddedFile] = [:]
+        for url in used { files[url] = try await add(url) }
         try await change("Match Files") { [self] in
-            for (image, file) in files { state.files.append(file); try await swap(image, to: file) }
+            // Paired again, because which picture has which name is only certain now.
+            try await named(unmatched) { for (image, url) in pair($0) { if let file = files[url] { state.files.append(file); try await swap(image, to: file) } } }
         }
-        return left
+        return urls.filter { !used.contains($0) }
     }
 
     public func update(_ file: EmbeddedFile, name: String) async throws {
         try await change(name) { [self] in
             guard let i = state.files.firstIndex(where: { $0.id == file.id }) else { return }
             state.files[i] = file
-            for image in images where image.role == .file(file.id) { try await swap(image, to: file) }
+            try await named(images.filter { $0.role == .file(file.id) }) { for image in $0 { try await swap(image, to: file) } }
         }
     }
 
@@ -489,7 +542,7 @@ public final class DocumentSession {
     public func move(_ image: PlacedImage, to frame: CGRect, name: String = "Move Icon") async throws {
         guard !image.isInline else { return }
         try await change(name) { [self] in
-            try await bridge.setFrame(page: image.page, index: image.index, CGRect(x: frame.minX, y: pageSize(image.page).height - frame.maxY, width: frame.width, height: frame.height))
+            try await named([image]) { try await bridge.setFrame(page: image.page, $0[0].text, flip(frame, image.page)) }
         }
     }
 
@@ -499,14 +552,14 @@ public final class DocumentSession {
         try await change("Move Icon") { [self] in
             let size = pageSize(page), width = image.frame.width, height = image.frame.height
             let origin = CGPoint(x: min(max(0, centre.x - width / 2), size.width - width), y: min(max(0, size.height - centre.y - height / 2), size.height - height))
-            try await bridge.deleteImage(page: image.page, index: image.index)
+            try await named([image]) { try await bridge.deleteImage(page: image.page, $0[0].text) }
             try await bridge.addImage(artwork(for: file, aspect: height > 0 ? width / height : nil), page: page, frame: CGRect(origin: origin, size: image.frame.size), description: file.description)
         }
     }
 
     public func remove(_ image: PlacedImage) async throws {
         if case .importedPage(let id) = image.role { return try await removeImportedPages([id]) }
-        try await change("Delete") { [self] in try await bridge.deleteImage(page: image.page, index: image.index) }
+        try await change("Delete") { [self] in try await named([image]) { try await bridge.deleteImage(page: image.page, $0[0].text) } }
     }
 
     /// The files that have an icon. Others are only kept so that removing an icon can be undone.
@@ -534,6 +587,17 @@ public final class DocumentSession {
 
     private func flip(_ frame: CGRect, _ page: Int) -> CGRect { CGRect(x: frame.minX, y: pageSize(page).height - frame.maxY, width: frame.width, height: frame.height) }
 
+    /// Text boxes have no description to tell them apart by, so for boxes that say the same, Pages has to say
+    /// which one is where. It only knows that for a page it has laid out, which adding something to it does.
+    private func index(of box: PagesSnapshot.Item) async throws -> Int {
+        guard snapshot.shapes.filter({ $0.page == box.page && $0.text == box.text }).count > 1 else { return box.index }
+        try await bridge.layOut(page: box.page)
+        guard let found = try await bridge.snapshot().shapes.first(where: { $0.page == box.page && $0.text == box.text && Self.near($0.frame, box.frame) }) else {
+            throw PagesError.script("Pages Tools couldn’t tell this text box apart from another one on the page. Use Edit in Pages for it.")
+        }
+        return found.index
+    }
+
     /// The paragraph under a point on the page, ready to edit. nil if the page has no text to edit there.
     public func paragraph(at point: CGPoint, page number: Int) async throws -> EditableParagraph? {
         await settleChanges()
@@ -541,7 +605,7 @@ public final class DocumentSession {
         let target: TextTarget, text: [Unicode.Scalar], offset: Int, places: [Int?], column: ClosedRange<CGFloat>
         if let box = snapshot.shapes.last(where: { $0.page == number && flip($0.frame, number).contains(point) }) {
             let frame = flip(box.frame, number)
-            target = .shape(page: number, index: box.index); text = Array(box.text.unicodeScalars); offset = 0
+            target = .shape(page: number, index: try await index(of: box)); text = Array(box.text.unicodeScalars); offset = 0
             places = PageMap.align(text, with: map.characters.filter { c in map.bounds[c.0].map { frame.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? false })
             column = frame.minX + 4...max(frame.minX + 5, frame.maxX - 4)
         } else {
@@ -573,8 +637,11 @@ public final class DocumentSession {
         let lines = Self.lines(of: boxes)
         let size = styles.map(\.size).max() ?? 11, gaps = zip(lines, lines.dropFirst()).map { $0.maxY - $1.maxY }.filter { $0 > 0 }.sorted()
         let lineHeight = gaps.isEmpty ? CGFloat(size) * 1.2 : gaps[gaps.count / 2]
+        // Imported pages and anything else with text over it aren't in the way.
+        let objects = target != .body ? [] : images.filter { image in if case .importedPage = image.role { false } else { !image.isInline } }.filter { $0.page == number }.map(\.frame) + snapshot.shapes.filter { $0.page == number }.map { flip($0.frame, number) }
+        let obstacles = Self.obstacles(objects, among: places.compactMap { $0.flatMap { map.bounds[$0] } }, column: column, lineHeight: lineHeight)
         var alignment = NSTextAlignment.left
-        if let first = lines.first {
+        if let first = lines.first(where: { line in !obstacles.contains { $0.space.minY < line.maxY && $0.space.maxY > line.minY } }) {
             let left = first.minX - column.lowerBound, right = column.upperBound - first.maxX
             if left > 12, abs(left - right) < 8 { alignment = .center } else if left > 12, right < 4 { alignment = .right }
         }
@@ -588,7 +655,21 @@ public final class DocumentSession {
         let left = alignment == .left ? frame.minX : column.lowerBound, right = lines.count > 1 && alignment == .left ? max(frame.maxX, column.upperBound) : column.upperBound
         return EditableParagraph(target: target, range: range, page: number, text: TextEdit.string(Array(text[range])), styles: styles,
                                  frame: CGRect(x: left, y: frame.minY, width: max(40, right - left), height: frame.height), lineHeight: lineHeight, characterHeight: lines.first?.height ?? lineHeight, alignment: alignment,
-                                 caret: min(max(0, index - range.lowerBound), range.count))
+                                 caret: min(max(0, index - range.lowerBound), range.count), obstacles: obstacles)
+    }
+
+    /// Learns from the text on the page how it runs around each object: on both sides, on one, or only above and below.
+    static func obstacles(_ objects: [CGRect], among boxes: [CGRect], column: ClosedRange<CGFloat>, lineHeight: CGFloat) -> [EditableParagraph.Obstacle] {
+        // Pages' own distance, when nothing nearer shows that the document uses less.
+        let margin = 12.0
+        return objects.filter { object in !object.isEmpty && object.maxX > column.lowerBound && object.minX < column.upperBound && !boxes.contains { object.contains(CGPoint(x: $0.midX, y: $0.midY)) } }.map { object in
+            let beside = boxes.filter { $0.midY > object.minY && $0.midY < object.maxY }, overlapping = boxes.filter { $0.midX > object.minX && $0.midX < object.maxX }
+            let left = beside.filter { $0.midX < object.midX }.map(\.maxX).max().map { max($0, object.minX - margin) } ?? min(column.lowerBound, object.minX)
+            let right = beside.filter { $0.midX > object.midX }.map(\.minX).min().map { min($0, object.maxX + margin) } ?? max(column.upperBound, object.maxX)
+            let top = min(object.maxY + margin, overlapping.filter { $0.midY > object.midY }.map(\.minY).min() ?? .infinity)
+            let bottom = max(object.minY - margin, overlapping.filter { $0.midY < object.midY }.map { $0.minY + lineHeight }.max() ?? -.infinity)
+            return .init(object: object, space: CGRect(x: left, y: min(bottom, top - 1), width: max(1, right - left), height: max(1, top - bottom)))
+        }
     }
 
     private func text(_ target: TextTarget) -> [Unicode.Scalar] {
@@ -759,7 +840,7 @@ public final class DocumentSession {
             guard try IWA.removeTextWrap(in: &archive, tokens: tokens) == tokens else { throw PagesError.script("This version of Pages stores images in a way Pages Tools doesn’t know, so the PDF pages couldn’t be added.") }
         }
         for image in try await bridge.snapshot().images where tokens.contains(where: image.text.contains) {
-            try await bridge.setFrame(page: image.page, index: image.index, CGRect(origin: .zero, size: size))
+            try await bridge.setFrame(page: image.page, image.text, CGRect(origin: .zero, size: size))
         }
     }
 
@@ -797,7 +878,7 @@ public final class DocumentSession {
         }
         state.pages.removeAll { homes[$0.id] == nil }
         guard !lost.isEmpty || !stray.isEmpty else { return false }
-        for image in stray.sorted(by: { ($0.page, $0.index) > ($1.page, $1.index) }) { try await bridge.deleteImage(page: image.page, index: image.index) }
+        for image in stray { try await bridge.deleteImage(page: image.page, image.text) }
         if !lost.isEmpty { try await place(lost) }
         return true
     }
@@ -810,7 +891,7 @@ public final class DocumentSession {
                 state.pages[i].placement = new
                 let page = state.pages[i]
                 guard let image = images.first(where: { $0.role == .importedPage(page.id) }) else { continue }
-                try await bridge.replaceImage(page: image.page, index: image.index, with: render(page, on: pageSize(image.page)), description: page.description)
+                try await bridge.replaceImage(page: image.page, image.text, with: render(page, on: pageSize(image.page)), description: page.description)
             }
         }
     }
@@ -819,7 +900,7 @@ public final class DocumentSession {
 
     public func removeImportedPages(_ ids: Set<String>) async throws {
         try await change(ids.count == 1 ? "Delete Page" : "Delete Pages") { [self] in
-            for image in images.reversed() { if case .importedPage(let id) = image.role, ids.contains(id) { try await bridge.deleteImage(page: image.page, index: image.index) } }
+            for image in images { if case .importedPage(let id) = image.role, ids.contains(id) { try await bridge.deleteImage(page: image.page, image.text) } }
             state.pages.removeAll { ids.contains($0.id) }
             guard snapshot.hasBody else {
                 let gone = Set(images.compactMap { if case .importedPage(let id) = $0.role, ids.contains(id) { $0.page } else { nil } })

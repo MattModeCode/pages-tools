@@ -26,6 +26,7 @@ import PagesToolsCore
         minSize = CGSize(width: frame.width, height: paragraph.characterHeight)
         maxSize = CGSize(width: frame.width, height: .greatestFiniteMagnitude)
         textContainerInset = .zero
+        container.exclusionPaths = paragraph.obstacles.map { NSBezierPath(rect: flip($0.space)) }
         backgroundColor = background
         // The page is white in dark mode too, so its text keeps its own colours.
         appearance = NSAppearance(named: .aqua)
@@ -52,6 +53,25 @@ import PagesToolsCore
         fit()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// From the page's coordinates to this view's, which stay put while it grows downward.
+    private func flip(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX - paragraph.frame.minX, y: paragraph.frame.maxY + max(0, paragraph.lineHeight - paragraph.characterHeight) - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    // The objects the text runs around stay visible, and can be clicked.
+    override var isOpaque: Bool { paragraph.obstacles.isEmpty }
+    override func drawBackground(in rect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        for obstacle in paragraph.obstacles {
+            let rest = NSBezierPath(rect: bounds)
+            rest.appendRect(flip(obstacle.object)); rest.windingRule = .evenOdd
+            rest.addClip()
+        }
+        super.drawBackground(in: rect)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { paragraph.obstacles.contains { $0.object.contains(point) } ? nil : super.hitTest(point) }
 
     private static func attributes(_ style: TextStyle) -> [NSAttributedString.Key: Any] {
         [.font: NSFont(name: style.font, size: style.size) ?? .systemFont(ofSize: style.size), .foregroundColor: colour(style.color), original: Style(style)]

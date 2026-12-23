@@ -100,6 +100,40 @@ struct PagesTests {
         await s.close()
     }
 
+    /// Pages gives a size of zero for everything on pages it hasn't laid out, which mustn't be taken for inline.
+    @Test func floatingPicturesOnEveryPage() async throws {
+        let s = try await session("inline.pages")
+        // Pictures nobody described, the last on a far page, which makes Pages forget the first page.
+        for (page, x) in [(0, 60.0), (0, 400), (0, 230), (9, 100)] {
+            try await s.bridge.addImage(s.artwork(for: try await s.add(pdf("X.pdf"))), page: page, frame: CGRect(x: x, y: 400, width: 72, height: 89), description: "")
+        }
+        try await s.refresh()
+        #expect(s.images.filter(\.isInline).count == 1 && s.images.filter { !$0.isInline }.map { Int($0.frame.minX.rounded()) }.sorted() == [60, 100, 230, 400])
+        let right = try #require(s.images.first { $0.page == 0 && abs($0.frame.minX - 400) < 2 })
+        try await s.replace(right, with: try await s.add(pdf("Right.pdf")))
+        let icon = try #require(s.icons.first)
+        #expect(!icon.isInline && abs(icon.frame.minX - 400) < 2 && s.images.contains { $0.role == .picture && $0.page == 0 && abs($0.frame.minX - 60) < 2 })
+        try await s.move(icon, to: icon.frame.offsetBy(dx: -40, dy: 50))
+        #expect(s.icons.first.map { abs($0.frame.minX - 360) < 2 && !$0.isInline } == true)
+        try await s.remove(try #require(s.images.first { $0.role == .picture && abs($0.frame.minX - 60) < 2 }))
+        #expect(s.images.count == 4 && s.images.contains { abs($0.frame.minX - 230) < 2 } && s.images.filter(\.isInline).count == 1 && s.icons.count == 1 && !s.images.contains { abs($0.frame.minX - 60) < 2 })
+        await s.close()
+    }
+
+    @Test func textBoxesThatSayTheSame() async throws {
+        let s = try await session("long.pages")
+        for x in [60, 170, 280, 390] { try await PagesBridge.run("tell page 1 of document id (item 1 of argv)\nset box to make new shape with properties {position:{\(x), 600}, width:90, height:40}\nset object text of box to \"Same\"\nend tell", [s.bridge.id]) }
+        // Makes Pages forget where things are on the first page.
+        try await s.embed([(try await s.add(pdf("Far.pdf")), 9, CGPoint(x: 200, y: 240))])
+        for (x, new) in [(170, "Second"), (390, "Fourth")] {
+            let p = try #require(try await s.paragraph(at: CGPoint(x: CGFloat(x) + 45, y: s.pageSize(0).height - 620), page: 0))
+            #expect(p.text == "Same")
+            try await s.commit(p, text: new, styles: Array(repeating: p.styles[0], count: new.count))
+            #expect(s.snapshot.shapes.first { $0.text == new }.map { abs($0.frame.minX - CGFloat(x)) < 2 } == true)
+        }
+        await s.close()
+    }
+
     @Test func editingTextKeepsFormatting() async throws {
         let s = try await session("long.pages")
         // Click a word on the first page and change one in the same paragraph.

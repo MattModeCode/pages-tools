@@ -8,7 +8,8 @@ enum PageMap {
         var characters: [(Int, Unicode.Scalar)] = [], bounds: [Int: CGRect] = [:], at = 0
         for scalar in (page.string ?? "").unicodeScalars {
             characters.append((at, scalar))
-            if !CharacterSet.whitespacesAndNewlines.contains(scalar), let box = page.selection(for: NSRange(location: at, length: scalar.utf16.count))?.bounds(for: page), box.width > 0, box.height > 0 { bounds[at] = box }
+            // Pictures and filled shapes are extracted as U+FFFC.
+            if scalar != "\u{fffc}", !CharacterSet.whitespacesAndNewlines.contains(scalar), let box = page.selection(for: NSRange(location: at, length: scalar.utf16.count))?.bounds(for: page), box.width > 0, box.height > 0 { bounds[at] = box }
             at += scalar.utf16.count
         }
         return (characters, bounds)

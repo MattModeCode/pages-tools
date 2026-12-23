@@ -69,6 +69,15 @@ struct CanvasView: NSViewRepresentable {
         for view in pages { view.overlay.needsDisplay = true; view.updateMatches() }
     }
 
+    /// Keeps the same part of the page in the middle when the window or a sidebar changes width.
+    override func setFrameSize(_ size: NSSize) {
+        let old = contentView.bounds
+        super.setFrameSize(size)
+        guard contentView.bounds.width != old.width, !pages.isEmpty else { return }
+        contentView.scroll(to: contentView.constrainBoundsRect(contentView.bounds.offsetBy(dx: old.midX - contentView.bounds.midX, dy: 0)).origin)
+        reflectScrolledClipView(contentView)
+    }
+
     private func arrange() {
         let width = (pages.map(\.pageSize.width).max() ?? 612) + 2 * Self.gap
         var y = Self.gap

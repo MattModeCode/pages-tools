@@ -37,7 +37,7 @@ import SwiftUI
         toolbar.autosavesConfiguration = true
         window.toolbar = toolbar
         windowFrameAutosaveName = "Editor"
-        followZoom()
+        followZoom(); followPhase()
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -110,6 +110,12 @@ import SwiftUI
     private func followZoom() {
         withObservationTracking { zoomButton.menu?.items.first?.title = "\(Int((model.zoom * 100).rounded()))%"; _ = model.zoom } onChange: { [weak self] in Task { @MainActor in self?.followZoom() } }
         if zoomButton.menu != nil { zoomButton.synchronizeTitleAndSelectedItem() }
+    }
+
+    /// Buttons are normally checked again only after an event, which leaves them grey once a document has opened.
+    private func followPhase() {
+        withObservationTracking { _ = (model.session.phase, model.sheet) } onChange: { [weak self] in Task { @MainActor in self?.followPhase() } }
+        window?.toolbar?.validateVisibleItems()
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool { isAvailable(item.action) }

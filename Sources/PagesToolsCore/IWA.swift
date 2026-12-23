@@ -1,26 +1,27 @@
 import Foundation
 
-/// Just enough of the Pages file format to do three things Pages doesn't let scripts do: turn off
-/// text wrap on chosen images, give paragraphs another paragraph's style, and reorder the pages of
-/// a page-layout document. Members are Snappy-compressed streams of protobuf messages.
+/// Just enough of the Pages file format to do what Pages doesn't let scripts do: find objects on pages
+/// it hasn't laid out, turn off text wrap on chosen images, give paragraphs another paragraph's style,
+/// and reorder the pages of a page-layout document. Members are Snappy-compressed streams of protobuf messages.
 enum IWA {
-    private static let imageType = 3005, storageType = 2001, floatingType = 10010
+    private static let imageType = 3005, shapeType = 2011, storageType = 2001, floatingType = 10010
     private static let noWrap: UInt8 = 5
 
     /// Runs `edit` on every message and stores what it returns. nil leaves a message as it is.
-    private static func rewrite(_ archive: inout ZipArchive, _ edit: (_ type: Int, _ bytes: [UInt8], _ body: Range<Int>) -> [UInt8]?) throws {
+    private static func rewrite(_ archive: inout ZipArchive, _ edit: (_ id: Int, _ type: Int, _ bytes: [UInt8], _ body: Range<Int>) -> [UInt8]?) throws {
         for name in archive.names where name.hasSuffix(".iwa") {
             let stream = try decompress(archive[name]!, name: name)
             var out: [UInt8] = [], changed = false, at = 0
             while at < stream.count {
                 guard let (length, start) = varint(stream, at), start + length <= stream.count else { throw ZipArchive.Failure.damaged(name) }
                 var header: [UInt8] = [], bodies: [UInt8] = [], copied = start, body = start + length
-                for info in fields(stream, start..<start + length) where info.number == 2 {
+                let object = fields(stream, start..<start + length), id = object.first { $0.number == 1 }?.value ?? 0
+                for info in object where info.number == 2 {
                     let message = fields(stream, info.range)
                     guard let type = message.first(where: { $0.number == 1 })?.value, let size = message.first(where: { $0.number == 3 }), body + size.value <= stream.count else { throw ZipArchive.Failure.damaged(name) }
                     let range = body..<body + size.value
                     body = range.upperBound
-                    guard let new = edit(type, stream, range) else { bodies += stream[range]; continue }
+                    guard let new = edit(id, type, stream, range) else { bodies += stream[range]; continue }
                     changed = true
                     bodies += new
                     let newInfo = stream[info.range.lowerBound..<size.range.lowerBound] + encoded(new.count) + stream[size.range.upperBound..<info.range.upperBound]
@@ -41,10 +42,46 @@ enum IWA {
         return bytes[body.lowerBound..<field.range.lowerBound - encoded(field.range.count).count] + encoded(new.count) + new + bytes[field.range.upperBound..<body.upperBound]
     }
 
+    /// An image or text box that isn't in a line of text. `text` is an image's description, or what a text box says.
+    struct Floating: Equatable { var page = 0; let isImage: Bool; let frame: CGRect; let text: String }
+
+    /// Everything that floats on a page, measured from the page's top left. Pages itself gives a size
+    /// of zero for whatever is on pages it hasn't laid out.
+    static func floating(in archive: ZipArchive) throws -> [Floating] {
+        var archive = archive, texts: [Int: String] = [:], pages: [(page: Int, id: Int)] = [], found: [Int: (isImage: Bool, frame: CGRect, text: String, storage: Int?)] = [:]
+        try rewrite(&archive) { id, type, bytes, body in
+            func first(_ number: Int, _ range: Range<Int>?) -> Range<Int>? { range.flatMap { fields(bytes, $0).first { $0.number == number }?.range } }
+            func reference(_ range: Range<Int>?) -> Int? { range.flatMap { fields(bytes, $0).first { $0.number == 1 }?.value } }
+            func pair(_ range: Range<Int>?) -> (CGFloat, CGFloat)? {
+                let values = range.map { fields(bytes, $0).filter { $0.range.count == 4 }.map { field in
+                    CGFloat(Float(bitPattern: bytes[field.range].reversed().reduce(0) { $0 << 8 | UInt32($1) }))
+                } } ?? []
+                return values.count == 2 ? (values[0], values[1]) : nil
+            }
+            switch type {
+            case storageType:
+                texts[id] = fields(bytes, body).filter { $0.number == 3 }.map { String(decoding: bytes[$0.range], as: UTF8.self) }.joined().replacingOccurrences(of: "\r", with: "\n")
+            case imageType, shapeType:
+                let isImage = type == imageType, drawable = isImage ? first(1, body) : first(1, first(1, body)), geometry = first(1, drawable)
+                guard let origin = pair(first(1, geometry)), let size = pair(first(2, geometry)) else { break }
+                let text = isImage ? first(8, drawable).map { String(decoding: bytes[$0], as: UTF8.self) } ?? "" : ""
+                found[id] = (isImage, CGRect(x: origin.0, y: origin.1, width: size.0, height: size.1), text, isImage ? nil : reference(first(4, body)))
+            case floatingType:
+                for group in fields(bytes, body) where group.number == 1 {
+                    let parts = fields(bytes, group.range), page = parts.first { $0.number == 1 }?.value ?? 0
+                    for entry in parts where entry.number > 1 { if let id = reference(first(1, entry.range)) { pages.append((page, id)) } }
+                }
+            default: break
+            }
+            return nil
+        }
+        return pages.compactMap { page, id in found[id].map { Floating(page: page, isImage: $0.isImage, frame: $0.frame, text: $0.storage.map { texts[$0] ?? "" } ?? $0.text) } }
+    }
+
     /// Turns off text wrap for every image whose description contains one of `tokens`. Returns the tokens found.
     static func removeTextWrap(in archive: inout ZipArchive, tokens: Set<String>) throws -> Set<String> {
         var found = Set<String>()
-        try rewrite(&archive) { type, bytes, body in
+        try rewrite(&archive) { _, type, bytes, body in
             guard type == imageType, let drawable = fields(bytes, body).first(where: { $0.number == 1 }) else { return nil }
             let parts = fields(bytes, drawable.range)
             guard let text = parts.first(where: { $0.number == 8 }).map({ String(decoding: bytes[$0.range], as: UTF8.self) }), let token = tokens.first(where: text.contains),
@@ -80,7 +117,7 @@ enum IWA {
     /// Gives the paragraphs in `range` of the body text the style of the one that starts at `model`.
     /// Offsets are in UTF-16 units, and `range` must start and end at the start of a paragraph.
     static func setParagraphStyle(in archive: inout ZipArchive, range: Range<Int>, like model: Int, length: Int) throws {
-        try rewrite(&archive) { type, bytes, body in
+        try rewrite(&archive) { _, type, bytes, body in
             guard type == storageType, bodyText(bytes, body)?.utf16.count == length, let styles = fields(bytes, body).first(where: { $0.number == 5 }) else { return nil }
             let old = table(bytes, styles.range)
             func style(at position: Int) -> ArraySlice<UInt8>? { old.last { $0.at <= position && $0.value != nil }?.value }
@@ -96,7 +133,7 @@ enum IWA {
     /// their new order, and leaves out pages to remove. Returns false if the document isn't laid out as expected.
     static func arrangePages(in archive: inout ZipArchive, order: [Int]) throws -> Bool {
         var done = false
-        try rewrite(&archive) { type, bytes, body in
+        try rewrite(&archive) { _, type, bytes, body in
             if type == storageType, let text = bodyText(bytes, body), !text.isEmpty, text.allSatisfy({ $0 == "\u{04}" }),
                let sections = fields(bytes, body).first(where: { $0.number == 17 }), let styles = fields(bytes, body).first(where: { $0.number == 5 }) {
                 let old = table(bytes, sections.range)

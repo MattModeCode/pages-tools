@@ -340,18 +340,43 @@ final class PagesBridge {
             """, [id, file.path, description])
     }
 
-    private static func image(_ page: Int, _ index: Int) -> String { "image \(index) of page \(page + 1) of document id (item 1 of argv)" }
+    // Images are found by description. Pages numbers them in no particular order, and differently after one is replaced.
+    private static func image(_ page: Int) -> String { "(first image of page \(page + 1) of document id (item 1 of argv) whose description is (item 2 of argv))" }
 
-    /// Swaps an image's file. Pages clears the description when it does that, so it is set again.
-    func replaceImage(page: Int, index: Int, with file: URL, description: String) async throws {
-        try await Self.run("set file name of \(Self.image(page, index)) to POSIX file (item 2 of argv)\nset description of \(Self.image(page, index)) to (item 3 of argv)", [id, file.path, description])
+    /// Swaps an image's file. Pages makes a new image without a description for that, so it is looked for and described again.
+    func replaceImage(page: Int, _ description: String, with file: URL, description new: String) async throws {
+        try await Self.run("""
+            tell page \(page + 1) of document id (item 1 of argv)
+                repeat with i from 1 to count of images
+                    if my clean(description of image i) is "" then set description of image i to "?"
+                end repeat
+                set file name of (first image whose description is (item 2 of argv)) to POSIX file (item 3 of argv)
+                repeat with i from 1 to count of images
+                    if my clean(description of image i) is "" then set description of image i to (item 4 of argv)
+                end repeat
+                repeat with i from 1 to count of images
+                    if my clean(description of image i) is "?" then set description of image i to ""
+                end repeat
+            end tell
+            """, [id, description, file.path, new])
     }
 
-    func setFrame(page: Int, index: Int, _ frame: CGRect) async throws {
-        try await Self.run("set width of \(Self.image(page, index)) to \(frame.width)\nset position of \(Self.image(page, index)) to {\(frame.minX), \(frame.minY)}", [id])
+    func describe(page: Int, index: Int, _ text: String) async throws { try await Self.run("set description of image \(index) of page \(page + 1) of document id (item 1 of argv) to (item 2 of argv)", [id, text]) }
+
+    /// Does nothing if there is no such image any more.
+    func describe(page: Int, _ old: String, as new: String) async throws {
+        try await Self.run("if exists \(Self.image(page)) then set description of \(Self.image(page)) to (item 3 of argv)", [id, old, new])
     }
 
-    func deleteImage(page: Int, index: Int) async throws { try await Self.run("delete \(Self.image(page, index))", [id]) }
+    func setFrame(page: Int, _ description: String, _ frame: CGRect) async throws {
+        try await Self.run("set width of \(Self.image(page)) to \(frame.width)\nset position of \(Self.image(page)) to {\(frame.minX), \(frame.minY)}", [id, description])
+    }
+
+    func layOut(page: Int) async throws {
+        try await Self.run("tell page \(page + 1) of document id (item 1 of argv)\nset temporary to make new text item with properties {position:{0, 0}, width:10}\ndelete temporary\nend tell", [id])
+    }
+
+    func deleteImage(page: Int, _ description: String) async throws { try await Self.run("delete \(Self.image(page))", [id, description]) }
 
     func addPage() async throws { try await Self.run("tell document id (item 1 of argv) to make new page", [id]) }
 }
