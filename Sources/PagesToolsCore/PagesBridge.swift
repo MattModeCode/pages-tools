@@ -128,8 +128,11 @@ final class PagesBridge {
         configuration.activates = showPages
         configuration.addsToRecentItems = false
         // Opening through macOS, not by script, is what grants sandboxed Pages access to the file.
-        try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: configuration)
-        try await Self.waitForPermission(appID)
+        // Asking first, where Pages is already running, means a "no" leaves nothing open in it.
+        let wasRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: appID).isEmpty
+        if wasRunning { try await Self.waitForPermission(appID) }
+        let pages = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: configuration)
+        if !wasRunning { do { try await Self.waitForPermission(appID) } catch { pages.terminate(); throw error } }
         let found = try await Self.run("""
             repeat \(showPages ? 3000 : 300) times
                 repeat with d in documents
@@ -181,6 +184,7 @@ final class PagesBridge {
     func save() async throws { try await Self.run("save document id (item 1 of argv)", [id]) }
 
     func close(saving: Bool = false) async {
+        guard !id.isEmpty else { return }
         _ = try? await Self.run("close document id (item 1 of argv) saving \(saving ? "yes" : "no")", [id], seconds: 20)
     }
 
