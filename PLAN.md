@@ -72,19 +72,18 @@ The original file is embedded unchanged. A format macOS can't read, such as WMA,
 
 - Drag a file onto a page, or select an existing image and choose **Replace with file icon**.
 - Each type has its own icon. Images can show a thumbnail, and audio shows its length.
-- Move, resize, rename, replace or remove an icon. Click it to preview the PDF or image, or play the audio.
+- Move, resize, rename, replace or remove an icon. Double-click it to open the file, or press Space to preview it.
 - Placeholder icons already added in Pages are recognized and can be matched to files.
 - Before export, the app lists any icon that has no file, and shows the final size if the files make it large.
 
 ### What the recipient gets
 
-| Export | PDF or image icon | Audio icon | Works in |
-|---|---|---|---|
-| PDF, standard (default) | Jumps to the PDF or image, added at the back of the file, with a link back | Opens the recording as an attachment | PDFs and images: Preview, Acrobat, browsers. Audio: Acrobat |
-| PDF, with attachments | Opens the original file | Opens the recording | Acrobat; reportedly not Preview |
-| Word | Opens the original file | Opens the recording | Word on Windows; not Word on Mac |
+| Export | Icons | Works in |
+|---|---|---|
+| PDF | One click opens the original file as its own document. None of its pages are added. | Pages Tools, and Adobe Acrobat, which needs a double-click |
+| Word | A double-click opens the original file as its own document | Word on Windows; not Word on Mac |
 
-A PDF page can't hold a recording the way it holds an image, so audio needs an app that opens attachments. The app says this before exporting a document with audio.
+Preview shows the icons but can't open them, and it doesn't pass clicks on to other apps. Pages Tools therefore has its own PDF window, and exported PDFs are set to open in it on the Mac that made them.
 
 ## Tool 2: ordered insert
 
@@ -143,7 +142,7 @@ If stage 1 shows that something here can't work, the plan is revised before stag
 
 - **Text editing:** this is now the largest part of the project. Pages lets other apps change text, but speed and formatting in long documents are untested. Fallback: edit text in a side panel instead of directly on the page.
 - **Locked files:** Apple doesn't document the format. Open-source projects have worked it out, but it must be tested with current Pages. Fallback: Pages shows its own password prompt.
-- **Audio on Mac:** recipients who use only Preview or Word on Mac can't play embedded recordings. Tested: neither opens embedded files.
+- **Audio on Mac:** recipients who use only Preview or Word on Mac can't play embedded recordings. Tested: neither opens embedded files. Pages Tools and Acrobat do.
 - **Word on Mac:** embedded files show an icon but don't open. Tested in Word 16, so the app says so before a Word export.
 - **Word layout:** Pages does the conversion, so complex layouts may shift.
 - **Page-sized images:** Pages may push text aside to make room for a full-page PDF image. This is tested before tool 3 is built.

@@ -9,11 +9,7 @@ struct PDFExport {
 
     var files: [EmbeddedFile]
     var spots: [Spot]
-    /// The file as embedded, and a readable copy for adding its pages.
     var original: (EmbeddedFile) -> URL
-    var readable: (EmbeddedFile) -> URL
-    /// Adds PDFs and images as pages at the back. Otherwise everything is an attachment.
-    var addsPages: Bool
     var title: String
     var password: String?
 
@@ -28,36 +24,18 @@ struct PDFExport {
     }
 
     func data(from main: Data) throws -> Data {
-        guard let document = PDFDocument(data: main), let first = document.page(at: 0) else { throw Failure.internalError }
-        let sheet = PageRenderer.size(first), used = files.filter { f in spots.contains { $0.fileID == f.id } }
-        var targets: [String: PDFPage] = [:]
-        if addsPages {
-            for file in used where file.kind != .audio {
-                let pages = try pages(for: file, sheet: sheet, count: document.pageCount)
-                guard let start = pages.first else { continue }
-                let from = spots.first { $0.fileID == file.id }.flatMap { document.page(at: $0.page) }
-                for page in pages {
-                    if let from { addBackLink(to: page, from: from) }
-                    document.insert(page, at: document.pageCount)
-                }
-                targets[file.id] = start
-            }
-        }
-        let attached = used.filter { targets[$0.id] == nil }, mark = "PTMARK" + EmbeddedFile.newID()
+        guard let document = PDFDocument(data: main), document.pageCount > 0 else { throw Failure.internalError }
+        let used = files.filter { f in spots.contains { $0.fileID == f.id } }, mark = "PTMARK" + EmbeddedFile.newID()
         for (i, spot) in spots.enumerated() {
-            guard let page = document.page(at: spot.page) else { continue }
-            if let target = targets[spot.fileID] {
-                let link = PDFAnnotation(bounds: spot.rect, forType: .link, withProperties: nil)
-                link.border = PDFBorder(); link.border?.lineWidth = 0
-                link.destination = Self.top(of: target)
-                page.addAnnotation(link)
-            } else if attached.contains(where: { $0.id == spot.fileID }) {
-                let note = PDFAnnotation(bounds: spot.rect, forType: .link, withProperties: nil)
-                note.contents = "\(mark)-\(i)-"
-                page.addAnnotation(note)
-            }
+            guard let page = document.page(at: spot.page), used.contains(where: { $0.id == spot.fileID }) else { continue }
+            let note = PDFAnnotation(bounds: spot.rect, forType: .link, withProperties: nil)
+            note.contents = "\(mark)-\(i)-"
+            page.addAnnotation(note)
         }
-        addOutline(to: document, files: used, targets: targets)
+        // PDFKit only writes a changed outline when the pages have changed too.
+        document.insert(PDFPage(), at: document.pageCount)
+        document.removePage(at: document.pageCount - 1)
+        addOutline(to: document, files: used)
         var attributes = document.documentAttributes ?? [:]
         attributes[PDFDocumentAttribute.titleAttribute] = title
         document.documentAttributes = attributes
@@ -65,7 +43,7 @@ struct PDFExport {
         guard var data = document.dataRepresentation() else { throw Failure.internalError }
         Self.tidy(&data)
         for file in used { Self.blank("[PT-\(file.id)]", in: &data) }
-        if !attached.isEmpty { data = try attach(attached, mark: mark, to: data) }
+        if !used.isEmpty { data = try attach(used, mark: mark, to: data) }
         guard let password, !password.isEmpty else { return data }
         guard var locked = PDFDocument(data: data)?.dataRepresentation(options: [PDFDocumentWriteOption.userPasswordOption: password, PDFDocumentWriteOption.ownerPasswordOption: password]) else {
             throw Failure.internalError
@@ -84,98 +62,7 @@ struct PDFExport {
         }
     }
 
-    static func top(of page: PDFPage) -> PDFDestination {
-        let box = page.bounds(for: .cropBox)
-        return PDFDestination(page: page, at: CGPoint(x: box.minX, y: box.maxY))
-    }
-
-    /// The pages that show `file`, or none if macOS can't read it; it is attached instead.
-    private func pages(for file: EmbeddedFile, sheet: CGSize, count: Int) throws -> [PDFPage] {
-        let url = readable(file)
-        if file.kind == .pdf {
-            guard let source = PDFDocument(url: url), !source.isLocked, source.pageCount > 0 else { throw Failure.unreadable(file.name) }
-            let originals = (0..<source.pageCount).compactMap { source.page(at: $0) }
-            let copies = originals.compactMap { $0.copy() as? PDFPage }
-            guard copies.count == source.pageCount else { throw Failure.unreadable(file.name) }
-            // Links inside the PDF have to lead to the copies.
-            for (page, copy) in zip(originals, copies) {
-                for (old, new) in zip(page.annotations, copy.annotations) {
-                    guard let there = old.destination ?? (old.action as? PDFActionGoTo)?.destination, let target = there.page else { continue }
-                    let index = source.index(for: target)
-                    if copies.indices.contains(index) { new.action = nil; new.destination = PDFDestination(page: copies[index], at: there.point) }
-                }
-            }
-            return copies
-        }
-        var images: [CGImage] = []
-        if let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0 {
-            // Every page of a scanned TIFF, but only the first frame of an animation.
-            let isTIFF = (CGImageSourceGetType(source) as String?) == UTType.tiff.identifier
-            for i in 0..<(isTIFF ? CGImageSourceGetCount(source) : 1) {
-                let info = CGImageSourceCopyPropertiesAtIndex(source, i, nil) as? [CFString: Any]
-                let turned = (info?[kCGImagePropertyOrientation] as? Int ?? 1) != 1
-                let largest = max(info?[kCGImagePropertyPixelWidth] as? Int ?? 0, info?[kCGImagePropertyPixelHeight] as? Int ?? 0)
-                let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: largest] as CFDictionary
-                if let image = turned ? CGImageSourceCreateThumbnailAtIndex(source, i, options) : CGImageSourceCreateImageAtIndex(source, i, nil) { images.append(image) }
-            }
-        } else if let image = IconArtwork.preview(url, kind: .image, maxSize: 3000) { images = [image] }
-        return images.compactMap { image in
-            let out = NSMutableData()
-            var box = CGRect(origin: .zero, size: sheet)
-            guard let consumer = CGDataConsumer(data: out), let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
-            context.beginPDFPage(nil)
-            let area = box.insetBy(dx: 36, dy: 48)
-            let scale = min(area.width / CGFloat(image.width), area.height / CGFloat(image.height), 1)
-            let w = CGFloat(image.width) * scale, h = CGFloat(image.height) * scale
-            context.interpolationQuality = .high
-            context.draw(image, in: CGRect(x: area.midX - w / 2, y: area.midY - h / 2, width: w, height: h))
-            context.endPDFPage(); context.closePDF()
-            return PDFDocument(data: out as Data)?.page(at: 0)?.copy() as? PDFPage
-        }
-    }
-
-    // MARK: Links back
-
-    private final class BackTag: PDFAnnotation {
-        var turn = 0
-        override func draw(with box: PDFDisplayBox, in context: CGContext) {
-            let size = turn % 180 == 0 ? bounds.size : CGSize(width: bounds.height, height: bounds.width)
-            context.saveGState()
-            context.translateBy(x: bounds.midX, y: bounds.midY)
-            context.rotate(by: CGFloat(turn) * .pi / 180)
-            context.translateBy(x: -size.width / 2, y: -size.height / 2)
-            context.addPath(CGPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), cornerWidth: 7, cornerHeight: 7, transform: nil))
-            context.setFillColor(CGColor(srgbRed: 0.95, green: 0.95, blue: 0.96, alpha: 1)); context.setStrokeColor(CGColor(gray: 0.7, alpha: 1)); context.setLineWidth(0.75)
-            context.drawPath(using: .fillStroke)
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: BackTag.text, attributes: [.font: NSFont.systemFont(ofSize: 9, weight: .medium), .foregroundColor: NSColor(srgbRed: 0.0, green: 0.4, blue: 0.85, alpha: 1)]))
-            context.textPosition = CGPoint(x: 8, y: 5)
-            CTLineDraw(line, context)
-            context.restoreGState()
-        }
-        static let text = "‹ Back to document"
-        static let size = CGSize(width: ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 9, weight: .medium)]).width) + 16, height: 17)
-    }
-
-    private func addBackLink(to page: PDFPage, from: PDFPage) {
-        let box = page.bounds(for: .cropBox), turn = ((page.rotation % 360) + 360) % 360, gap: CGFloat = 8
-        let size = turn % 180 == 0 ? BackTag.size : CGSize(width: BackTag.size.height, height: BackTag.size.width)
-        // The corner that is at the top left once the page is turned upright.
-        let origin: CGPoint = switch turn {
-        case 90: CGPoint(x: box.minX + gap, y: box.minY + gap)
-        case 180: CGPoint(x: box.maxX - gap - size.width, y: box.minY + gap)
-        case 270: CGPoint(x: box.maxX - gap - size.width, y: box.maxY - gap - size.height)
-        default: CGPoint(x: box.minX + gap, y: box.maxY - gap - size.height)
-        }
-        let tag = BackTag(bounds: CGRect(origin: origin, size: size), forType: .stamp, withProperties: nil)
-        tag.turn = turn
-        page.addAnnotation(tag)
-        let link = PDFAnnotation(bounds: tag.bounds, forType: .link, withProperties: nil)
-        link.border = PDFBorder(); link.border?.lineWidth = 0
-        link.destination = Self.top(of: from)
-        page.addAnnotation(link)
-    }
-
-    private func addOutline(to document: PDFDocument, files: [EmbeddedFile], targets: [String: PDFPage]) {
+    private func addOutline(to document: PDFDocument, files: [EmbeddedFile]) {
         guard !files.isEmpty else { return }
         let root = document.outlineRoot ?? PDFOutline(), group = PDFOutline()
         group.label = "Embedded files"
@@ -183,7 +70,7 @@ struct PDFExport {
             guard let spot = spots.first(where: { $0.fileID == file.id }), let page = document.page(at: spot.page) else { continue }
             let item = PDFOutline()
             item.label = file.label
-            item.destination = targets[file.id].map(Self.top) ?? PDFDestination(page: page, at: CGPoint(x: spot.rect.minX, y: spot.rect.maxY + 20))
+            item.destination = PDFDestination(page: page, at: CGPoint(x: spot.rect.minX, y: spot.rect.maxY + 20))
             if group.destination == nil { group.destination = item.destination }
             group.insertChild(item, at: group.numberOfChildren)
         }

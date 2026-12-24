@@ -398,6 +398,8 @@ public final class DocumentSession {
     public func file(_ id: String) -> EmbeddedFile? { state.files.first { $0.id == id } }
     public func url(of file: EmbeddedFile) -> URL { folder.appending(path: "files/\(file.id)/\(file.name)") }
     func readableURL(of file: EmbeddedFile) -> URL { file.hasUnlockedCopy ? folder.appending(path: "files/\(file.id)-unlocked/\(file.name)") : url(of: file) }
+    /// The file exactly as it was embedded.
+    public func originalURL(of file: EmbeddedFile) -> URL { url(of: file) }
     public func previewURL(of file: EmbeddedFile) -> URL { readableURL(of: file) }
 
     public func preview(of file: EmbeddedFile) -> CGImage? {
@@ -1131,7 +1133,7 @@ public final class DocumentSession {
     }
 
     public enum ExportFormat: String, CaseIterable, Identifiable {
-        case pdf, pdfAttachments, word
+        case pdf, word
         public var id: String { rawValue }
         public var fileExtension: String { self == .word ? "docx" : "pdf" }
     }
@@ -1147,7 +1149,7 @@ public final class DocumentSession {
             try await bridge.export(to: url, word: format == .word)
         }
         let main = try Data(contentsOf: url), files = usedFiles, title = title
-        let originals = Dictionary(uniqueKeysWithValues: files.map { ($0.id, self.url(of: $0)) }), readables = Dictionary(uniqueKeysWithValues: files.map { ($0.id, readableURL(of: $0)) })
+        let originals = Dictionary(uniqueKeysWithValues: files.map { ($0.id, self.url(of: $0)) })
         if format == .word {
             let word = WordExport(files: files, original: { originals[$0.id]! }, password: password)
             return try await Task.detached { try word.data(from: main) }.value
@@ -1157,7 +1159,7 @@ public final class DocumentSession {
             guard case .file(let id) = icon.role, known.contains(id), !icon.frame.isEmpty else { return nil }
             return PDFExport.Spot(page: icon.page, rect: icon.frame, fileID: id)
         } + contentsSpots().filter { known.contains($0.fileID) }
-        let work = PDFExport(files: files, spots: spots, original: { originals[$0.id]! }, readable: { readables[$0.id]! }, addsPages: format == .pdf, title: title, password: password)
+        let work = PDFExport(files: files, spots: spots, original: { originals[$0.id]! }, title: title, password: password)
         return try await Task.detached { try work.data(from: main) }.value
     }
 }

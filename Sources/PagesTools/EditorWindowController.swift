@@ -123,7 +123,7 @@ import SwiftUI
     private func isAvailable(_ action: Selector?) -> Bool {
         guard model.session.phase == .ready, window?.attachedSheet == nil else { return false }
         switch action {
-        case #selector(previewSelection(_:)), #selector(renameSelection(_:)): return model.selectedFile != nil
+        case #selector(openSelection(_:)), #selector(previewSelection(_:)), #selector(renameSelection(_:)): return model.selectedFile != nil
         case #selector(replaceSelection(_:)): return model.selection != nil && model.selectedPage == nil
         case #selector(adjustPlacement(_:)): return model.selectedPage != nil
         case #selector(matchFiles(_:)): return !model.session.unmatched.isEmpty
@@ -151,6 +151,7 @@ import SwiftUI
     @objc func editInPages(_ sender: Any?) {
         model.attempt { [model] in try await model.session.editInPages(); model.isEditingInPages = true }
     }
+    @objc func openSelection(_ sender: Any?) { model.openSelectedFile() }
     @objc func previewSelection(_ sender: Any?) { model.canvas?.togglePreview() }
     @objc func renameSelection(_ sender: Any?) { split.splitViewItems.last?.isCollapsed = false; NotificationCenter.default.post(name: .renameIcon, object: model) }
     @objc func replaceSelection(_ sender: Any?) { model.replaceSelection() }

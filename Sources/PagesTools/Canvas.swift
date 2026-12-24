@@ -320,7 +320,7 @@ struct CanvasView: NSViewRepresentable {
         Task { await model.finishEditing() }
         model.selection = image
         if event.clickCount == 2 {
-            if model.selectedFile != nil { canvas.togglePreview() } else if let page = model.selectedPage { model.sheet = .placement(page.id) }
+            if model.selectedFile != nil { model.openSelectedFile() } else if let page = model.selectedPage { model.sheet = .placement(page.id) }
             return
         }
         if model.selectedPage == nil, !image.isInline { drag(image, from: point) }
@@ -404,7 +404,7 @@ struct CanvasView: NSViewRepresentable {
         func add(_ title: String, _ action: Selector) { menu.addItem(withTitle: title, action: action, keyEquivalent: "") }
         switch image.role {
         case .file:
-            add("Preview", #selector(actions.previewSelection(_:))); add("Rename", #selector(actions.renameSelection(_:))); add("Replace File…", #selector(actions.replaceSelection(_:)))
+            add("Open", #selector(actions.openSelection(_:))); add("Preview", #selector(actions.previewSelection(_:))); add("Rename", #selector(actions.renameSelection(_:))); add("Replace File…", #selector(actions.replaceSelection(_:)))
         case .importedPage: add("Placement and Crop…", #selector(actions.adjustPlacement(_:)))
         case .picture: add("Replace with File Icon…", #selector(actions.replaceSelection(_:)))
         }

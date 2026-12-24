@@ -164,9 +164,18 @@ import UniformTypeIdentifiers
         panel.allowedContentTypes = [UTType(filenameExtension: format.fileExtension)!]
         let finish = { (answer: NSApplication.ModalResponse) in
             guard answer == .OK, let url = panel.url else { return }
-            self.attempt { try await session.export(format, password: password).write(to: url, options: .atomic) }
+            self.attempt {
+                try await session.export(format, password: password).write(to: url, options: .atomic)
+                // On this Mac the PDF opens in Pages Tools, because icons do nothing in Preview.
+                if format == .pdf, !session.usedFiles.isEmpty { try? await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenFileAt: url) }
+            }
         }
         if let window = controller?.window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
+
+    func openSelectedFile() {
+        guard let file = selectedFile else { return }
+        attempt { [self] in try FileOpener.open(Data(contentsOf: session.originalURL(of: file), options: .mappedIfSafe), named: file.name) }
     }
 
     func remove(_ image: PlacedImage) {

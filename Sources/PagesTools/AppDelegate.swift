@@ -5,11 +5,11 @@ import SwiftUI
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private var start: NSWindow?
 
-    func applicationWillFinishLaunching(_ notification: Notification) { NSApp.mainMenu = MainMenu.make() }
+    func applicationWillFinishLaunching(_ notification: Notification) { NSApp.mainMenu = MainMenu.make(); FileOpener.removeOldCopies() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
-            MainActor.assumeIsolated { if let window = note.object as? NSWindow, window.windowController is EditorWindowController { self.start?.close() } }
+            MainActor.assumeIsolated { if let window = note.object as? NSWindow, window.windowController?.document != nil { self.start?.close() } }
         }
         Task { @MainActor in
             // Restored and double-clicked documents open first.
@@ -72,7 +72,7 @@ struct StartView: View {
             VStack(spacing: 14) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 112, height: 112).accessibilityHidden(true)
                 Text("Pages Tools").font(.title.weight(.semibold))
-                Text("Open a Pages document, or drop one here.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text("Open a Pages document or an exported PDF, or drop one here.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button("Open…") { NSDocumentController.shared.openDocument(nil) }.buttonStyle(.glassProminent).controlSize(.large).keyboardShortcut(.defaultAction).padding(.top, 6)
             }
             .frame(width: 280).frame(maxHeight: .infinity)

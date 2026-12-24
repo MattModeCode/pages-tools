@@ -89,11 +89,13 @@ struct PagesTests {
         let again = try DocumentSession(data: project, title: "Again", isProject: true)
         await again.start()
         #expect(again.phase == .ready && again.icons.count == 2 && again.file(a.id)?.label == "CV")
-        for (format, name) in [(DocumentSession.ExportFormat.pdf, "icons.pdf"), (.pdfAttachments, "icons-attached.pdf"), (.word, "icons.docx")] { try keep(try await again.export(format, password: nil), name) }
+        for (format, name) in [(DocumentSession.ExportFormat.pdf, "icons.pdf"), (.word, "icons.docx")] { try keep(try await again.export(format, password: nil), name) }
         try keep(try await again.export(.word, password: "pw"), "icons-locked.docx")
         let out = try #require(PDFDocument(data: try await again.export(.pdf, password: nil)))
-        #expect(out.pageCount == again.pageCount + 4)
-        #expect(out.page(at: 2)!.annotations.contains { $0.type == "Link" && $0.destination?.page.map(out.index) == again.pageCount + 2 })
+        #expect(out.pageCount == again.pageCount)
+        var icons = 0
+        for i in 0..<out.pageCount { icons += out.page(at: i)!.annotations.filter { $0.type == "FileAttachment" }.count }
+        #expect(icons == 2)
         await again.close()
     }
 
@@ -267,8 +269,9 @@ struct PagesTests {
         #expect(page.contains("Embedded files") && page.contains("Alpha.pdf") && page.contains("Gamma.pdf"))
         try keep(try await s.export(.pdf, password: nil), "contents.pdf"); try keep(try await s.export(.word, password: nil), "contents.docx")
         let out = try #require(PDFDocument(data: try await s.export(.pdf, password: nil)))
-        let targets = out.page(at: 0)!.annotations.filter { $0.type == "Link" }.sorted { $0.bounds.maxY > $1.bounds.maxY }.compactMap { $0.destination?.page.map(out.index) }
-        #expect(targets == [s.pageCount, s.pageCount + 2, s.pageCount + 4])
+        // Each entry opens its file, like the icon does.
+        let entries = out.page(at: 0)!.annotations.filter { $0.type == "FileAttachment" }.sorted { $0.bounds.maxY > $1.bounds.maxY }.compactMap(\.contents)
+        #expect(entries == [a.name, b.name, c.name] && out.pageCount == s.pageCount)
 
         var renamed = a; renamed.label = "Zeta"
         try await s.update(renamed, name: "Rename")
