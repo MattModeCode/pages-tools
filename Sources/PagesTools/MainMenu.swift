@@ -43,7 +43,7 @@ import AppKit
                 item("Open…", #selector(NSDocumentController.openDocument(_:)), "o", symbol: "arrow.up.right.square"), recents, line(),
                 item("Close", #selector(NSWindow.performClose(_:)), "w"), item("Save", #selector(NSDocument.save(_:)), "s", symbol: "square.and.arrow.down"),
                 item("Save As…", #selector(NSDocument.saveAs(_:)), "S", [.command, .shift]), item("Revert to Saved", #selector(NSDocument.revertToSaved(_:))), line(),
-                item("Export…", #selector(W.export(_:)), "e", [.command, .shift], symbol: "square.and.arrow.up"), line(),
+                item("Print…", #selector(NSDocument.printDocument(_:)), "p"), item("Export…", #selector(W.export(_:)), "e", [.command, .shift], symbol: "square.and.arrow.up"), line(),
                 item("Set Password…", #selector(W.setPassword(_:)), symbol: "lock"), line(),
                 item("Edit in Pages", #selector(W.editInPages(_:)), "e", [.command, .option], symbol: "square.and.pencil"),
             ]),
@@ -74,7 +74,7 @@ import AppKit
                 item("Smaller", #selector(NSFontManager.modifyFont(_:)), "-", tag: Int(NSFontAction.sizeDownFontAction.rawValue)),
             ]),
             menu("Arrange", [
-                item("Preview", #selector(W.previewSelection(_:)), "y", symbol: "eye"), item("Rename Icon", #selector(W.renameSelection(_:))),
+                item("Open Embedded File", #selector(W.openSelection(_:)), symbol: "arrow.up.forward.app"), item("Preview", #selector(W.previewSelection(_:)), "y", symbol: "eye"), item("Rename Icon", #selector(W.renameSelection(_:))),
                 item("Replace File…", #selector(W.replaceSelection(_:))), item("Match Files to Icons…", #selector(W.matchFiles(_:))), line(),
                 item("Page Placement and Crop…", #selector(W.adjustPlacement(_:)), symbol: "crop"),
             ]),

@@ -14,7 +14,7 @@ import PagesToolsCore
 
     /// Pages documents aren't in `readableTypes`, because they open as new projects, so the panel has to be told about them.
     override func beginOpenPanel(_ openPanel: NSOpenPanel, forTypes inTypes: [String]?, completionHandler: @escaping (Int) -> Void) {
-        super.beginOpenPanel(openPanel, forTypes: inTypes.map { $0 + Self.pagesTypes }, completionHandler: completionHandler)
+        super.beginOpenPanel(openPanel, forTypes: inTypes.map { $0 + Self.pagesTypes + [ReaderDocument.type] }, completionHandler: completionHandler)
     }
 
     override func openDocument(withContentsOf url: URL, display: Bool, completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void) {
@@ -46,6 +46,10 @@ import PagesToolsCore
     nonisolated override class var readableTypes: [String] { [type] }
     nonisolated override class func isNativeType(_ type: String) -> Bool { type == Self.type }
     override var isEntireFileLoaded: Bool { true }
+    /// Printing is for exported PDFs. This needs an export first.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        item.action != #selector(printDocument(_:)) && super.validateUserInterfaceItem(item)
+    }
 
     nonisolated override func read(from data: Data, ofType typeName: String) throws {
         try MainActor.assumeIsolated { try load(data, title: fileURL?.deletingPathExtension().lastPathComponent, isProject: true) }

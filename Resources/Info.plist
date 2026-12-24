@@ -8,8 +8,8 @@
 	<key>CFBundleExecutable</key><string>PagesTools</string>
 	<key>CFBundleIdentifier</key><string>app.pagestools.mac</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>1.0.1</string>
-	<key>CFBundleVersion</key><string>2</string>
+	<key>CFBundleShortVersionString</key><string>1.1</string>
+	<key>CFBundleVersion</key><string>3</string>
 	<key>CFBundleIconName</key><string>AppIcon</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>LSMinimumSystemVersion</key><string>26.0</string>
@@ -36,6 +36,13 @@
 			<key>LSHandlerRank</key><string>Alternate</string>
 			<key>LSItemContentTypes</key><array><string>com.apple.iwork.pages.sffpages</string><string>com.apple.iwork.pages.pages</string></array>
 			<key>NSDocumentClass</key><string>PagesTools.ProjectDocument</string>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>PDF Document</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array>
+			<key>NSDocumentClass</key><string>PagesTools.ReaderDocument</string>
 		</dict>
 	</array>
 	<key>UTExportedTypeDeclarations</key>

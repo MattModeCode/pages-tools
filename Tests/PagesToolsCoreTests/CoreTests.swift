@@ -316,42 +316,35 @@ func samplePDF(pages: Int, size: CGSize = CGSize(width: 612, height: 792), text:
         photo = EmbeddedFile(id: "aaaaaaa2", name: "photo.png", label: "photo", kind: .image, size: 1, duration: nil, showsThumbnail: false)
         sound = EmbeddedFile(id: "aaaaaaa3", name: "memo.m4a", label: "memo", kind: .audio, size: 1, duration: 3, showsThumbnail: false)
     }
-    func export(pages: Bool, password: String? = nil) throws -> Data {
+    func export(password: String? = nil) throws -> Data {
         let spots = [pdf, photo, sound, pdf].enumerated().map { PDFExport.Spot(page: 0, rect: CGRect(x: 100 + 90 * $0, y: 100, width: 64, height: 80), fileID: $1.id) }
-        let locate = { [folder] (f: EmbeddedFile) in folder.appending(path: f.name) }
-        return try PDFExport(files: [pdf, photo, sound], spots: spots, original: locate, readable: locate, addsPages: pages, title: "Test", password: password).data(from: fixture("tagged.pdf"))
+        return try PDFExport(files: [pdf, photo, sound], spots: spots, original: { [folder] in folder.appending(path: $0.name) }, title: "Test", password: password).data(from: fixture("tagged.pdf"))
     }
 
-    @Test func standardPDFAddsPagesAndLinks() throws {
-        let data = try export(pages: true), out = try #require(PDFDocument(data: data))
+    @Test func exportAddsIconsAndNoPages() throws {
+        let data = try export(), out = try #require(PDFDocument(data: data))
         if let path = ProcessInfo.processInfo.environment["KEEP"] { try data.write(to: URL(filePath: path)) }
-        #expect(out.pageCount == 1 + 3 + 1)
-        let links = out.page(at: 0)!.annotations.filter { $0.type == "Link" }
-        #expect(links.compactMap { $0.destination?.page.map(out.index) }.sorted() == [1, 1, 4])
-        #expect(out.page(at: 0)!.annotations.filter { $0.type == "FileAttachment" }.count == 1)
-        for i in 1..<5 {
-            let back = out.page(at: i)!.annotations.filter { $0.type == "Link" }
-            #expect(back.count == 1 && back[0].destination?.page.map(out.index) == 0)
-        }
-        let group = try #require(out.outlineRoot?.child(at: 0))
-        #expect(group.label == "Embedded files" && (0..<3).map { group.child(at: $0)!.label! } == ["Résumé", "photo", "memo"])
-    }
-    @Test func attachmentsCarryTheExactFiles() throws {
-        let data = try export(pages: false), out = try #require(PDFDocument(data: data))
-        #expect(out.pageCount == 1 && out.page(at: 0)!.annotations.filter { $0.type == "FileAttachment" }.count == 4)
-        for file in [pdf, photo, sound] {
-            #expect(data.range(of: try Data(contentsOf: folder.appending(path: file.name))) != nil)
-        }
+        #expect(out.pageCount == 1)
+        #expect(out.page(at: 0)!.annotations.compactMap(\.type) == Array(repeating: "FileAttachment", count: 4))
         #expect(data.range(of: Data("[PT-".utf8)) == nil)
+        let group = try #require(out.outlineRoot?.child(at: 0))
+        let names: [String] = (0..<3).compactMap { group.child(at: $0)?.label }
+        #expect(group.label == "Embedded files" && names == ["Résumé", "photo", "memo"])
     }
-    @Test func passwordLocksThePDF() throws {
-        for pages in [true, false] {
-            let out = try #require(PDFDocument(data: export(pages: pages, password: "pw")))
-            #expect(out.isLocked && !out.unlock(withPassword: "no") && out.unlock(withPassword: "pw"))
-            let kinds = out.page(at: 0)!.annotations.compactMap(\.type)
-            #expect(kinds.filter { $0 == "FileAttachment" }.count == (pages ? 1 : 4) && kinds.filter { $0 == "Link" }.count == (pages ? 3 : 0))
-            if let path = ProcessInfo.processInfo.environment["KEEP_LOCKED"] { try export(pages: pages, password: "pw").write(to: URL(filePath: path).appending(path: "locked-\(pages).pdf")) }
+    /// What the reader opens when an icon is clicked, with and without a password on the PDF.
+    @Test(arguments: [nil, "pw"]) func iconsCarryTheExactFiles(password: String?) throws {
+        let out = try #require(PDFDocument(data: export(password: password)))
+        if password != nil {
+            #expect(out.isLocked && AttachedFile.all(in: out.documentRef!).isEmpty)
+            #expect(!out.unlock(withPassword: "no") && out.unlock(withPassword: "pw"))
         }
+        let found = AttachedFile.all(in: try #require(out.documentRef))
+        #expect(found.map(\.name) == [pdf.name, photo.name, sound.name, pdf.name])
+        for (i, file) in found.enumerated() {
+            let original = try Data(contentsOf: folder.appending(path: file.name))
+            #expect(file.data == original && file.page == 0 && file.rect == CGRect(x: 100 + 90 * i, y: 100, width: 64, height: 80))
+        }
+        #expect(AttachedFile.all(in: PDFDocument(data: try fixture("tagged.pdf"))!.documentRef!).isEmpty)
     }
     @Test func wordFileHoldsObjects() throws {
         var file = pdf; file.id = "abc123"

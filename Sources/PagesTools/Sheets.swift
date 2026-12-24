@@ -57,9 +57,8 @@ struct ExportSheet: View {
 
     private var session: DocumentSession { model.session }
     private static let formats: [(DocumentSession.ExportFormat, String, String)] = [
-        (.pdf, "PDF", "PDFs and images are added to the back of the file. Icons jump to them. Works in any PDF app."),
-        (.pdfAttachments, "PDF with attachments", "Icons open the original files. The recipient needs Adobe Acrobat."),
-        (.word, "Word", "Icons open the original files. The recipient needs Word on Windows."),
+        (.pdf, "PDF", "Clicking an icon opens its file as a separate document. No pages are added."),
+        (.word, "Word", "Double-clicking an icon opens its file as a separate document. The recipient needs Word on Windows."),
     ]
 
     var body: some View {
@@ -71,11 +70,8 @@ struct ExportSheet: View {
                 }
             }.pickerStyle(.radioGroup).labelsHidden()
 
-            if files.contains(where: { $0.kind == .audio }), format != .word {
-                Note("Recordings are attached to their icons. The recipient needs an app that opens PDF attachments, such as Adobe Acrobat. Preview can’t play them.", isWarning: true)
-            }
+            if format == .pdf, !files.isEmpty { Note("The PDF opens in Pages Tools on this Mac. Other people can use Pages Tools or Adobe Acrobat Reader, which is free. Icons do nothing in Preview.") }
             if format == .word, !files.isEmpty { Note("Word on Mac shows the icons but can’t open the files inside them. For people on a Mac, export a PDF.", isWarning: true) }
-            if format == .pdf, files.contains(where: \.hasUnlockedCopy) { Note("Pages from your protected PDFs are added without their passwords.", isWarning: true) }
             if !missing.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Note("\(missing.count == 1 ? "This icon has" : "These \(missing.count) icons have") no file and won’t open anything:", isWarning: true)

@@ -2,7 +2,8 @@
 
 A Mac app that works alongside Apple Pages. It opens a Pages document, lets you edit its text, places files in it as clickable icons, and exports a PDF or Word file with those files inside.
 
-- **Embedded files:** add PDFs, images and recordings as icons that open the file.
+- **Embedded files:** add PDFs, images and recordings as icons. In an exported PDF, clicking an icon opens that file as its own document. None of its pages are added.
+- **PDF window:** opens exported PDFs so that their icons work, which Preview can't do. Adobe Acrobat can too.
 - **Ordered insert:** add many files at once, in an order read from their names.
 - **PDF page import:** make PDF pages into pages of the document, with fit, fill, margins and crop.
 - **Contents:** list embedded files with page numbers that stay up to date.
