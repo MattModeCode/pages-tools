@@ -12,6 +12,11 @@ import PagesToolsCore
     /// Working copies from a crash are cleared before a new one is made, so the two can't be mixed up.
     static func ready() async { await cleanedUp.value }
 
+    /// Pages documents aren't in `readableTypes`, because they open as new projects, so the panel has to be told about them.
+    override func beginOpenPanel(_ openPanel: NSOpenPanel, forTypes inTypes: [String]?, completionHandler: @escaping (Int) -> Void) {
+        super.beginOpenPanel(openPanel, forTypes: inTypes.map { $0 + Self.pagesTypes }, completionHandler: completionHandler)
+    }
+
     override func openDocument(withContentsOf url: URL, display: Bool, completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void) {
         guard url.pathExtension.lowercased() == "pages" else { return super.openDocument(withContentsOf: url, display: display, completionHandler: completionHandler) }
         do {
